@@ -1,0 +1,114 @@
+{
+  "register_version": 1,
+  "last_updated": "2026-11-18",
+  "owner": "SOC Manager",
+  "review_cadence": "weekly (Mon SOC sync)",
+  "risks": [
+    {
+      "id": "R1",
+      "title": "Agent deployment coverage gaps in Week 1 slow Week 2 telemetry baseline",
+      "likelihood": "Medium",
+      "impact": "Medium",
+      "category": "Coverage",
+      "mitigation": "Pre-engagement asset inventory validation; Ansible playbook runs on rolling schedule to catch late-additions",
+      "owner": "IT Infra Lead",
+      "due_date": "Week 1 day 5",
+      "kpi_link": "Coverage by EPS",
+      "open": true,
+      "residual_risk": "Low"
+    },
+    {
+      "id": "R2",
+      "title": "Alert fatigue from over-broad Sigma rules drives Tier-1 utilization above 80%",
+      "likelihood": "Medium",
+      "impact": "High",
+      "category": "Detection quality",
+      "mitigation": "Week 3 includes a 7-day benign-activity baseline; every rule must demonstrate <15% FP rate before production",
+      "owner": "Detection Engineer",
+      "due_date": "Week 3 day 7",
+      "kpi_link": "Analyst Utilization + FP Rate",
+      "open": true,
+      "residual_risk": "Medium"
+    },
+    {
+      "id": "R3",
+      "title": "Elasticsearch indexer capacity underestimated for cloud log volume",
+      "likelihood": "Medium",
+      "impact": "High",
+      "category": "Capacity",
+      "mitigation": "EPS sizing table (Ch. 11) sized for 1.5x peak; cold tier auto-rolls at 30d; capacity dashboard in D2",
+      "owner": "Cloud Platform Lead",
+      "due_date": "Week 2 day 7",
+      "kpi_link": "Coverage by EPS",
+      "open": true,
+      "residual_risk": "Low"
+    },
+    {
+      "id": "R4",
+      "title": "MTTD drift during scaling as rule count grows beyond 50",
+      "likelihood": "Low",
+      "impact": "Medium",
+      "category": "Detection latency",
+      "mitigation": "Detection health dashboard (D5) flags zero-fire rules; quarterly detection tuning sprint scheduled",
+      "owner": "Detection Engineer",
+      "due_date": "Quarterly",
+      "kpi_link": "MTTD",
+      "open": true,
+      "residual_risk": "Low"
+    },
+    {
+      "id": "R5",
+      "title": "Threat intel feed noise creates low-signal alerts",
+      "likelihood": "Medium",
+      "impact": "Medium",
+      "category": "Threat intel",
+      "mitigation": "Scoring function (Ch. 9) de-weights unreliable feeds; auto-ticket threshold set at 70 not 50",
+      "owner": "Threat Intel Analyst",
+      "due_date": "Week 3 day 4",
+      "kpi_link": "FP Rate + Hunt Closure",
+      "open": true,
+      "residual_risk": "Low"
+    },
+    {
+      "id": "R6",
+      "title": "HA failover in production causes agent re-enrollment storm",
+      "likelihood": "Low",
+      "impact": "High",
+      "category": "Resilience",
+      "mitigation": "Keepalived VIP hides master switch from agents; weekly failover drills build operational muscle memory",
+      "owner": "SOC Operations Lead",
+      "due_date": "Weekly",
+      "kpi_link": "MTTR + Manager availability",
+      "open": true,
+      "residual_risk": "Low"
+    },
+    {
+      "id": "R7",
+      "title": "Multi-tenant Kibana Spaces mis-configuration leaks data across business units",
+      "likelihood": "Low",
+      "impact": "Critical",
+      "category": "Access control",
+      "mitigation": "RBAC reviewed weekly; quarterly access audit; Spaces permissions scripted via Kibana API",
+      "owner": "SOC Manager + IT Infra",
+      "due_date": "Quarterly",
+      "kpi_link": "Audit findings",
+      "open": true,
+      "residual_risk": "Low"
+    }
+  ],
+  "additional_engagement_risks": [
+    {
+      "id": "R8",
+      "title": "Customer cloud team delays granting IAM roles for CloudTrail / Azure AD log access",
+      "likelihood": "Medium",
+      "impact": "Medium",
+      "category": "Dependency",
+      "mitigation": "Documented in Dependencies on Customer (Ch. 12.2); CISO escalates at Week 1 day 3 steering meeting",
+      "owner": "CISO sponsor",
+      "due_date": "Week 2 day 1",
+      "kpi_link": "Coverage by EPS (cloud)",
+      "open": true,
+      "residual_risk": "Medium"
+    }
+  ]
+}
