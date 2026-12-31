@@ -1,0 +1,36 @@
+{
+  "@timestamp": "2026-11-15T10:30:00.000Z",
+  "agent": {
+    "id": "001",
+    "name": "win-workst-04",
+    "ip": "10.20.10.11"
+  },
+  "manager": {
+    "name": "wazuh-manager"
+  },
+  "rule": {
+    "id": "100109",
+    "level": 12,
+    "description": "LSASS accessed by non-Microsoft process",
+    "mitre": {
+      "id": "T1003.001",
+      "tactic": "credential_access",
+      "technique": "LSASS Memory"
+    },
+    "groups": ["credential_access", "HSb", "production"]
+  },
+  "data": {
+    "win": {
+      "system": {
+        "eventID": 10,
+        "computerName": "WIN-WORKST-04"
+      },
+      "eventdata": {
+        "sourceImage": "C:\\Users\\Public\\mimikatz.exe",
+        "targetImage": "C:\\Windows\\System32\\lsass.exe",
+        "grantedAccess": "0x1f0fff"
+      }
+    },
+    "srcuser": "jdoe"
+  }
+}
