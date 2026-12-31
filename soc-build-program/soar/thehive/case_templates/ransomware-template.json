@@ -1,0 +1,35 @@
+{
+  "name": "Ransomware Investigation — IR Template",
+  "description": "TheHive case template for ransomware detections (WZ-S016, WZ-S017). Triggered by SOAR playbook auto-isolate-host. Includes all standard IR tasks for impact-class incidents.",
+  "severity": 3,
+  "tlp": 2,
+  "pap": 2,
+  "tags": ["ransomware", "impact", "auto", "soar-w1"],
+  "tasks": [
+    {"title": "Confirm ransomware family via filename extension + sample hash", "order": 1, "group": "triage", "mandatory": true},
+    {"title": "Preserve disk image + volatile memory before any cleanup", "order": 2, "group": "preserve", "mandatory": true},
+    {"title": "Check whether VSS snapshots survived (vssadmin list shadows)", "order": 3, "group": "preserve", "mandatory": true},
+    {"title": "Identify patient zero via lateral-movement telemetry (WZ-S013)", "order": 4, "group": "scope", "mandatory": true},
+    {"title": "Identify encryption scope — file server inventory + EDR hunt", "order": 5, "group": "scope", "mandatory": true},
+    {"title": "Block known C2 IOCs at perimeter + resolver (WZ-S018, WZ-S019)", "order": 6, "group": "contain", "mandatory": true},
+    {"title": "Force password reset for all accounts that touched patient zero", "order": 7, "group": "contain", "mandatory": true},
+    {"title": "Engage Legal + Comms + Executive crisis team (ransomware policy)", "order": 8, "group": "comms", "mandatory": true},
+    {"title": "Engage cyber-insurance carrier within 24h of confirmed ransomware", "order": 9, "group": "comms", "mandatory": true},
+    {"title": "Notify regulators per GDPR / state breach-notification timelines", "order": 10, "group": "comms", "mandatory": true},
+    {"title": "Restore from last known-good backup (post-forensic snapshot)", "order": 11, "group": "recover", "mandatory": true},
+    {"title": "Post-incident review + detection-tuning backlog entry", "order": 12, "group": "review", "mandatory": true}
+  ],
+  "customFields": [
+    {"name": "ransomware_family", "type": "string"},
+    {"name": "patient_zero_host", "type": "string"},
+    {"name": "encrypted_hosts_count", "type": "integer"},
+    {"name": "ransom_amount_usd", "type": "float"},
+    {"name": "executive_notified_at", "type": "date"},
+    {"name": "legal_notified_at", "type": "date"}
+  ],
+  "metrics": [
+    {"name": "time_to_containment_min", "target": 60},
+    {"name": "encrypted_hosts_count", "target": 0},
+    {"name": "executive_notification_within_hours", "target": 1}
+  ]
+}

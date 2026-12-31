@@ -1,0 +1,41 @@
+title: Bash reverse shell pattern
+id: a4b9c1f2-3b41-4d2e-9c1d-1f6e2c8b3a04
+status: stable
+description: |
+  Detects the most common bash reverse-shell one-liners observed in IR cases:
+  /dev/tcp, /dev/udp, netcat -e, socat exec, and bash -i >& redirection. Tuned
+  to detect across auditd exec events, bash history, and shell-spawned processes
+  via the Wazuh Linux agent.
+author: HSb Detection Engineering
+date: 2026-11-15
+references:
+  - https://attack.mitre.org/techniques/T1059/004/
+  - https://github.com/swisskyrepo/PayloadsAllTheThings/blob/master/Methodology%20and%20Resources/Reverse%20Shell%20Cheatsheet.md
+tags:
+  - attack.execution
+  - attack.t1059.004
+logsource:
+  product: linux
+  service: auditd
+  definition: 'audit.type: EXECVE - command line captured from ausearch'
+detection:
+  selection_reverse_shell:
+    - CommandLine|contains:
+        - "bash -i >& /dev/tcp/"
+        - "bash -i >& /dev/udp/"
+        - "nc -e /bin/sh"
+        - "ncat -e /bin/sh"
+        - "socat exec:"
+        - "/bin/sh -i"
+        - "0<&196;exec 196<>/dev/tcp/"
+    - CommandLine|re: '.*exec\s+\d+<>/dev/tcp/\d+\.\d+\.\d+\.\d+/\d+.*'
+  condition: selection_reverse_shell
+falsepositives:
+  - Approved red-team exercises (allowlist via change ticket)
+  - Customer SRE scripts that legitimately use /dev/tcp for health checks
+level: high
+# --- (Wazuh mapping notes below) ---
+# Wazuh rule mapping: 100103 (WZ-S004)
+# Source logs: Linux auditd EXECVE (via osquery -> Wazuh)
+# Severity: High
+# Response: Contain host; revoke user session; capture shell history + audit trail

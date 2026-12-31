@@ -1,0 +1,55 @@
+{
+  "index_patterns": ["wazuh-alerts-*", "wazuh-archives-*"],
+  "template": {
+    "settings": {
+      "index.lifecycle.name": "soc-tier-policy",
+      "index.lifecycle.rollover_alias": "wazuh-alerts",
+      "index.number_of_shards": 5,
+      "index.number_of_replicas": 1,
+      "index.refresh_interval": "5s",
+      "index.mapping.total_fields.limit": 5000,
+      "index.mapping.depth.limit": 50,
+      "index.max_doc_values_fields": 5000,
+      "index.query.default_field": [
+        "data.srcip",
+        "data.dstip",
+        "data.srcuser",
+        "data.dstuser",
+        "data.win.eventdata.image",
+        "data.win.eventdata.targetImage",
+        "data.win.eventdata.commandLine",
+        "rule.mitre.id",
+        "rule.groups"
+      ],
+      "index.codec": "best_compression"
+    },
+    "mappings": {
+      "properties": {
+        "@timestamp":            { "type": "date" },
+        "agent.name":            { "type": "keyword" },
+        "agent.id":              { "type": "keyword" },
+        "rule.id":               { "type": "keyword" },
+        "rule.level":            { "type": "byte" },
+        "rule.description":      { "type": "text" },
+        "rule.mitre.id":         { "type": "keyword" },
+        "rule.mitre.tactic":     { "type": "keyword" },
+        "rule.mitre.technique":  { "type": "keyword" },
+        "rule.groups":           { "type": "keyword" },
+        "data.srcip":            { "type": "ip" },
+        "data.dstip":            { "type": "ip" },
+        "data.srcport":          { "type": "integer" },
+        "data.dstport":          { "type": "integer" },
+        "data.srcuser":          { "type": "keyword" },
+        "data.dstuser":          { "type": "keyword" },
+        "data.win.eventdata.image":         { "type": "keyword" },
+        "data.win.eventdata.targetImage":   { "type": "keyword" },
+        "data.win.eventdata.commandLine":    { "type": "text" },
+        "data.zeek.dst_asn":     { "type": "keyword" },
+        "data.zeek.bytes_outbound": { "type": "long" },
+        "data.intel.misp.score": { "type": "float" },
+        "data.intel.misp.tags":  { "type": "keyword" }
+      }
+    }
+  },
+  "priority": 200
+}

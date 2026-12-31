@@ -1,0 +1,74 @@
+# sigma/pipelines/wazuh-backend.yml
+# Configuration for sigma-cli to convert Sigma YAML into Wazuh XML rules.
+# Install:  pip install sigma-cli pySigma-backend-wazuh
+# Convert:  sigma convert -t wazuh -c wazuh-backend.yml -o output.xml sigma/rules/
+
+title: HSb Wazuh backend configuration
+backends:
+  - wazuh
+logsources:
+  windows_process_creation:
+    category: process_creation
+    product: windows
+    rewrite:
+      logsource: 'windows'
+  windows_process_access:
+    category: process_access
+    product: windows
+  windows_file_event:
+    category: file_event
+    product: windows
+  windows_registry_event:
+    category: registry_event
+    product: windows
+  windows_security:
+    product: windows
+    service: security
+  linux_auditd:
+    product: linux
+    service: auditd
+  linux_sysmon:
+    product: linux
+    service: sysmon_for_linux
+  zeek_conn:
+    product: zeek
+    service: conn
+  zeek_http:
+    product: zeek
+    service: http
+  zeek_dns:
+    product: zeek
+    service: dns
+  suricata_alert:
+    product: network
+    service: suricata
+  azure_signin:
+    product: azure
+    service: signinlogs
+fieldmappings:
+  # Sigma field -> Wazuh decoded field
+  Image: win.eventdata.image
+  ParentImage: win.eventdata.parentImage
+  CommandLine: win.eventdata.commandLine
+  TargetImage: win.eventdata.targetImage
+  TargetFilename: win.eventdata.targetFilename
+  TargetObject: win.eventdata.targetObject
+  SourceImage: win.eventdata.sourceImage
+  GrantedAccess: win.eventdata.grantedAccess
+  EventID: win.system.eventID
+  ComputerName: win.system.computerName
+  User: win.eventdata.user
+  operationName: aad_operation
+  location: aad_location
+  identity: aad_user
+  query_type: zeek_dns_query_type
+  query: zeek_dns_query
+  method: zeek_http_method
+  orig_bytes: zeek_bytes_outbound
+  resp_asn: zeek_dst_asn
+  orig_bytes|gt: zeek_bytes_outbound
+  ServiceFileName: win.eventdata.serviceFileName
+  RelativeTargetName: win.eventdata.relativeTargetName
+  request_body_len: zeek_http_request_body_len
+  response_body_len: zeek_http_response_body_len
+  user_agent: zeek_http_user_agent

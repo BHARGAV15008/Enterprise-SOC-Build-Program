@@ -1,0 +1,48 @@
+title: Beacon-like HTTP pattern from non-browser process
+id: a4b9c1f2-3b41-4d2e-9c1d-1f6e2c8b3a18
+status: stable
+description: |
+  Detects an outbound HTTP/S pattern that exhibits beacon characteristics
+  (regular interval with small jitter, small consistent request size, similar
+  request shape across many sessions) from a process that is not on the
+  approved browser list. The detection uses Zeek HTTP.log + conn.log joined
+  on the 5-tuple and a 30-minute rolling window.
+author: HSb Detection Engineering
+date: 2026-11-15
+references:
+  - https://attack.mitre.org/techniques/T1071/001/
+tags:
+  - attack.command_and_control
+  - attack.t1071.001
+logsource:
+  product: zeek
+  service: http
+detection:
+  selection_http_egress:
+    method: [GET, POST]
+    request_body_len|lt: 5000
+    response_body_len|lt: 50000
+  filter_browser:
+    user_agent|contains:
+      - "Mozilla/5.0"
+      - "Chrome/"
+      - "Edge/"
+      - "Safari/"
+    process|endswith:
+      - chrome.exe
+      - firefox.exe
+      - msedge.exe
+      - safari
+      - opera.exe
+  timeframe: 30m
+  condition: selection_http_egress and not filter_browser
+  # aggregation (preserve for Wazuh XML conversion):| count() by id.orig_h, id.resp_h > 8
+falsepositives:
+  - Approved update agent (allowlist the process and destination host)
+  - Telemetry agent phoning home on a fixed schedule (allowlist)
+level: high
+# --- (Wazuh mapping notes below) ---
+# Wazuh rule mapping: 100117 (WZ-S018)
+# Source logs: Zeek http.log + conn.log
+# Severity: High
+# Response: Block destination at firewall; hunt lateral spread via EDR fleet

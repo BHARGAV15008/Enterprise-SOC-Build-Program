@@ -1,0 +1,43 @@
+title: DNS tunneling — long TXT queries with high entropy
+id: a4b9c1f2-3b41-4d2e-9c1d-1f6e2c8b3a19
+status: stable
+description: |
+  Detects DNS tunneling patterns by flagging TXT queries with more than 80
+  characters in the requested domain AND more than 20 such queries from the
+  same source IP within 60 seconds. Tuned to ignore known high-volume TXT
+  consumers such as DKIM/SPF resolution and Microsoft 365 EXO token refresh.
+author: HSb Detection Engineering
+date: 2026-11-15
+references:
+  - https://attack.mitre.org/techniques/T1572/
+tags:
+  - attack.command_and_control
+  - attack.t1572
+logsource:
+  product: zeek
+  service: dns
+detection:
+  selection_txt:
+    query_type: TXT
+    query|re: '(?:[a-zA-Z0-9_-]{40,}\.)+[a-z]{2,}$'
+  filter_legit:
+    query|contains:
+      - "_dmarc."
+      - "_domainkey."
+      - "_sipfederationtls."
+      - "_sip._tcp."
+      - "outlook.com"
+      - "microsoft.com"
+      - "google.com"
+  timeframe: 60s
+  condition: selection_txt and not filter_legit
+  # aggregation (preserve for Wazuh XML conversion):| count() by id.orig_h > 20
+falsepositives:
+  - DKIM key rotation by IT (24-hour allowlist)
+  - Microsoft 365 EXO DNSSEC refresh
+level: medium
+# --- (Wazuh mapping notes below) ---
+# Wazuh rule mapping: 100118 (WZ-S019)
+# Source logs: Zeek dns.log
+# Severity: Medium
+# Response: Block domain at resolver; check internal resolver logs for affected hosts

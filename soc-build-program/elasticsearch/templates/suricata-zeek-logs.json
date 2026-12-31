@@ -1,0 +1,39 @@
+{
+  "index_patterns": ["suricata-*", "zeek-*"],
+  "template": {
+    "settings": {
+      "index.lifecycle.name": "soc-tier-policy",
+      "index.number_of_shards": 3,
+      "index.number_of_replicas": 1,
+      "index.refresh_interval": "5s",
+      "index.codec": "best_compression"
+    },
+    "mappings": {
+      "properties": {
+        "@timestamp":      { "type": "date" },
+        "sensor.id":       { "type": "keyword" },
+        "sensor.zone":     { "type": "keyword" },
+        "event_type":      { "type": "keyword" },
+        "src_ip":          { "type": "ip" },
+        "src_port":        { "type": "integer" },
+        "dst_ip":          { "type": "ip" },
+        "dst_port":        { "type": "integer" },
+        "proto":           { "type": "keyword" },
+        "bytes_outbound":  { "type": "long" },
+        "bytes_inbound":   { "type": "long" },
+        "dst_asn":         { "type": "keyword" },
+        "dst_host":        { "type": "keyword" },
+        "alert.severity":  { "type": "byte" },
+        "alert.signature": { "type": "text" },
+        "alert.category":  { "type": "keyword" },
+        "http.method":     { "type": "keyword" },
+        "http.url":        { "type": "text" },
+        "http.user_agent": { "type": "keyword" },
+        "dns.query_type": { "type": "keyword" },
+        "dns.query":      { "type": "text" },
+        "dns.query_length": { "type": "integer" }
+      }
+    }
+  },
+  "priority": 150
+}

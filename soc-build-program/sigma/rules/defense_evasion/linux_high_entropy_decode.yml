@@ -1,0 +1,47 @@
+title: High-entropy file content decoded (Base64/Gzip)
+id: a4b9c1f2-3b41-4d2e-9c1d-1f6e2c8b3a08
+status: stable
+description: |
+  Detects the decoding of high-entropy content (Base64/Gzip/compressed) producing
+  a long byte stream, which is characteristic of stage-2 payload unpacking. Tuned
+  to capture base64 -d / gzip -d / openssl enc -d invocations followed by writes
+  of more than 80 chars worth of decoded bytes. Aimed at catching obfuscated
+  stage-2 loaders seen in real intrusion cases.
+author: HSb Detection Engineering
+date: 2026-11-15
+references:
+  - https://attack.mitre.org/techniques/T1027/
+tags:
+  - attack.defense_evasion
+  - attack.t1027
+logsource:
+  product: linux
+  service: sysmon_for_linux
+detection:
+  selection_decoder:
+    Image|endswith:
+      - /base64
+      - /gzip
+      - /openssl
+    CommandLine|contains:
+      - "-d"
+      - "--decode"
+      - "enc -d"
+  filter_legit_decoder:
+    CommandLine|contains:
+      - "/etc/letsencrypt/"
+      - "/var/lib/docker/"
+      - "k8s.io"
+      - "helm"
+  high_entropy_payload:
+    CommandLine|re: '(?:[A-Za-z0-9+/]{80,}={0,2})'
+  condition: selection_decoder and high_entropy_payload and not filter_legit_decoder
+falsepositives:
+  - Helm chart packaging/unpacking (allowlist)
+  - TLS certificate management (Let's Encrypt / certbot)
+level: medium
+# --- (Wazuh mapping notes below) ---
+# Wazuh rule mapping: 100107 (WZ-S008)
+# Source logs: Linux Sysmon EID 1 + EID 11
+# Severity: Medium
+# Response: Capture file; submit to sandbox; correlate with parent process

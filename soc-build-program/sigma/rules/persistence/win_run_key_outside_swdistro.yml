@@ -1,0 +1,41 @@
+title: Registry Run Key value set outside software distribution
+id: a4b9c1f2-3b41-4d2e-9c1d-1f6e2c8b3a06
+status: stable
+description: |
+  Detects a new value written to HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run
+  by a process whose publisher is not on the corporate software distribution allowlist
+  (SCCM, MSIX, Chocolatey). A non-allowlist writer is the classic persistence mechanism
+  used by RATs and commodity malware to survive reboots.
+author: HSb Detection Engineering
+date: 2026-11-15
+references:
+  - https://attack.mitre.org/techniques/T1547/001/
+tags:
+  - attack.persistence
+  - attack.t1547.001
+logsource:
+  product: windows
+  category: registry_event
+detection:
+  selection_target:
+    TargetObject|contains:
+      - "HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+      - "HKLM\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run"
+      - "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+  filter_software_distribution:
+    Image|startswith:
+      - "C:\\Program Files\\Microsoft Configuration Manager\\"
+      - "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\"
+      - "C:\\Windows\\System32\\msiexec.exe"
+    Details|contains:
+      - "C:\\ProgramData\\chocolatey\\bin\\"
+      - "C:\\Program Files (x86)\\Microsoft\\"
+  condition: selection_target and not filter_software_distribution
+falsepositives:
+  - Approved installer packages that write Run keys (add to allowlist)
+level: medium
+# --- (Wazuh mapping notes below) ---
+# Wazuh rule mapping: 100105 (WZ-S006)
+# Source logs: Sysmon EID 12-13 (WEF -> Wazuh)
+# Severity: Medium
+# Response: Reverse diff; verify with admin; review installer signature

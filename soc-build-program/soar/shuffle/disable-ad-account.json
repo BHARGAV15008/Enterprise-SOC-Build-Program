@@ -1,0 +1,107 @@
+{
+  "name": "SOAR-W2: Disable Active Directory account on confirmed ATO",
+  "description": "Triggered by Wazuh rules 100110 (password spraying) and 100111 (LSASS dump) when MISP enrichment score >= 70. Disables the AD account, revokes all active Kerberos tickets, forces MFA re-registration, and opens a TheHive case for insider/ATO investigation.",
+  "triggers": [
+    {
+      "type": "wazuh_alert",
+      "rule_ids": [100110, 100111],
+      "min_level": 9,
+      "extra_filter": "data.intel.misp.score>=70 OR data.alert_count>=50"
+    }
+  ],
+  "workflow": [
+    {
+      "step": 1,
+      "name": "Extract alert context",
+      "action": "transform",
+      "input": "$trigger.alert",
+      "output": "alert_context",
+      "mapping": {
+        "target_user": "$.data.srcuser",
+        "src_ip": "$.data.srcip",
+        "rule_id": "$.rule.id",
+        "misp_score": "$.data.intel.misp.score",
+        "agent_name": "$.agent.name"
+      }
+    },
+    {
+      "step": 2,
+      "name": "Verify via active directory enrichment",
+      "action": "http",
+      "method": "GET",
+      "url": "ldap://dc01.internal:389/DC=customer,DC=internal",
+      "filter": "(&(objectClass=user)(sAMAccountName={{ alert_context.target_user }}))",
+      "attributes": ["memberOf", "lockoutTime", "pwdLastSet", "userAccountControl"],
+      "output": "ad_user",
+      "on_failure": "abort_with_alert"
+    },
+    {
+      "step": 3,
+      "name": "Skip if account is in protected group (require manual approval)",
+      "action": "condition",
+      "if": "alert_context.target_user in ['svc_backup','svc_ad_sync','Administrator','krbtgt','Domain Admins']",
+      "then": "escalate_to_soc_manager_for_manual_approval",
+      "else": "continue"
+    },
+    {
+      "step": 4,
+      "name": "Disable AD account via Wazuh active response",
+      "action": "http",
+      "method": "PUT",
+      "url": "https://wazuh-vip.internal:55000/active-response",
+      "headers": {"Authorization": "Bearer {{ wazuh_api_token }}"},
+      "body": {
+        "command": "ad-disable-user",
+        "arguments": ["{{ alert_context.target_user }}"]
+      },
+      "on_failure": "abort_with_pagerduty"
+    },
+    {
+      "step": 5,
+      "name": "Revoke all active Kerberos tickets for the user",
+      "action": "powershell",
+      "target": "dc01.internal",
+      "script": "Invoke-KerberosTicketRevocation -User {{ alert_context.target_user }} -Reason 'SOC SOAR W2: ATO confirmed'"
+    },
+    {
+      "step": 6,
+      "name": "Force MFA re-registration on next sign-in",
+      "action": "http",
+      "method": "POST",
+      "url": "https://graph.microsoft.com/v1.0/users/{{ alert_context.target_user }}/authentication/requireReRegister",
+      "headers": {"Authorization": "Bearer {{ aad_graph_token }}"}
+    },
+    {
+      "step": 7,
+      "name": "Open TheHive case from ATO template",
+      "action": "thehive_create_case",
+      "template": "thehive/case_templates/account-takeover-template.json",
+      "title": "[SOC-ATO] Account {{ alert_context.target_user }} disabled automatically",
+      "severity": 3,
+      "tags": ["auto","soar-w2","ato","mitre:T1078","mitre:T1003.001"]
+    },
+    {
+      "step": 8,
+      "name": "Notify user manager via email",
+      "action": "email",
+      "to": "{{ ad_user.manager_email }}",
+      "subject": "URGENT — Account {{ alert_context.target_user }} disabled by SOC",
+      "body": "Your report's account {{ alert_context.target_user }} was auto-disabled at {{ now() }} due to confirmed account takeover. The SOC will contact you within 30 minutes. Reference: TheHive case {{ thehive_case_id }}."
+    },
+    {
+      "step": 9,
+      "name": "Append to SOC audit log",
+      "action": "elasticsearch_index",
+      "index": "soar-actions-{{ date_format(now(), 'YYYY.MM.dd') }}",
+      "document": {
+        "@timestamp": "{{ now() }}",
+        "playbook": "disable-ad-account",
+        "target_user": "{{ alert_context.target_user }}",
+        "thehive_case_id": "{{ thehive_case_id }}",
+        "outcome": "ad_account_disabled_kerberos_revoked_mfa_reregistered"
+      }
+    }
+  ],
+  "success_metric": "Mean time from ATO-confirmation to AD-disable < 2 min",
+  "audit_log": "soar/disable-ad-account-audit.log"
+}

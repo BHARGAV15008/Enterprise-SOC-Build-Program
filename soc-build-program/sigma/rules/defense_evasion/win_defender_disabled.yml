@@ -1,0 +1,46 @@
+title: Windows Defender AV state changed to disabled
+id: a4b9c1f2-3b41-4d2e-9c1d-1f6e2c8b3a09
+status: stable
+description: |
+  Detects when Windows Defender real-time protection or cloud-delivered protection
+  is disabled outside of an approved maintenance window. The detection uses
+  Security Event 5001 ( Defender state change ) combined with the Sysmon EID 1
+  parent process to identify the actor. Tuned to allow the IT-deployed GPO that
+  toggles Defender for approved AV onboarding.
+author: HSb Detection Engineering
+date: 2026-11-15
+references:
+  - https://attack.mitre.org/techniques/T1562/001/
+tags:
+  - attack.defense_evasion
+  - attack.t1562.001
+logsource:
+  product: windows
+  service: security
+detection:
+  selection_event:
+    EventID: 5001
+  selection_powershell_tamper:
+    Image|endswith:
+      - \powershell.exe
+      - \pwsh.exe
+    CommandLine|contains:
+      - "Set-MpPreference"
+      - "DisableRealtimeMonitoring"
+      - "DisableBehaviorMonitoring"
+      - "DisableIOAVProtection"
+      - "DisableScriptScanning"
+  filter_gpo_origin:
+    User: "NT AUTHORITY\\SYSTEM"
+    CommandLine|contains:
+      - "IT-OPS-DefenderMgmt.ps1"
+  condition: (selection_event or selection_powershell_tamper) and not filter_gpo_origin
+falsepositives:
+  - Approved AV vendor onboarding (allowlist the IT GPO)
+  - Lab/dev hosts that are excluded from Defender via group policy
+level: high
+# --- (Wazuh mapping notes below) ---
+# Wazuh rule mapping: 100108 (WZ-S009)
+# Source logs: Windows Security Event 5001 + Sysmon EID 1
+# Severity: High
+# Response: Re-enable via GPO; investigate the user and parent process; preserve Defender logs

@@ -1,0 +1,44 @@
+title: Domain account enumeration from non-DC host
+id: a4b9c1f2-3b41-4d2e-9c1d-1f6e2c8b3a12
+status: stable
+description: |
+  Detects the use of `net user /domain`, `net group /domain`, `net localgroup
+  /domain`, and similar Active Directory enumeration commands from a host that
+  is not a domain controller. This pattern is the first step in recon for many
+  attack chains (BloodHound pre-staging, Kerberoasting target selection).
+author: HSb Detection Engineering
+date: 2026-11-15
+references:
+  - https://attack.mitre.org/techniques/T1087/002/
+tags:
+  - attack.discovery
+  - attack.t1087.002
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection_enum:
+    Image|endswith: \net.exe
+    CommandLine|contains:
+      - "user "
+      - "group "
+      - "localgroup "
+    CommandLine|endswith: "/domain"
+  filter_dc:
+    ComputerName|endswith:
+      - "DC01.internal"
+      - "DC02.internal"
+      - "DC03.internal"
+  filter_admin:
+    User|contains:
+      - "DOMAIN\\svc_admin_tools"
+  condition: selection_enum and not filter_dc and not filter_admin
+falsepositives:
+  - Approved AD admin tools (allowlist the service account)
+  - Helpdesk workflows for new-hire onboarding (tune per business unit)
+level: low
+# --- (Wazuh mapping notes below) ---
+# Wazuh rule mapping: 100111 (WZ-S012)
+# Source logs: Windows Security Event 4688 + Sysmon EID 1
+# Severity: Low
+# Response: Triage; correlate with user role; check for follow-on Kerberoasting

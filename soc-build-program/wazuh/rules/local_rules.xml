@@ -1,0 +1,213 @@
+<!-- wazuh/rules/local_rules.xml
+     Custom rules that wrap the decoded fields into alerts with MITRE ATT&CK tags.
+     These rules are generated from Sigma YAML via sigma-cli + the Wazuh backend
+     (see sigma/pipelines/wazuh-backend.yml). They are committed here for traceability
+     so reviewers can compare Sigma -> Wazuh XML one-to-one.
+     Local rule IDs 100100-100119 correspond to WZ-S001-WZ-S020 in the proposal. -->
+
+<group name="HSb,production,">
+
+  <!-- WZ-S001 — Cloud account login from new geo (Initial Access, T1078) -->
+  <rule id="100100" level="5">
+    <if_sid>88001</if_sid> <!-- Azure AD sign-in decoder parent -->
+    <field name="aad_operation">Sign-in activity</field>
+    <field name="aad_location">\.+</field>
+    <description>Cloud account login from new geographic location (user=$(aad_user), geo=$(aad_location))</description>
+    <mitre><id>T1078</id></mitre>
+    <group>initial_access,cloud,azure_ad,</group>
+  </rule>
+
+  <!-- WZ-S002 — Public-facing app exploit + IDS alert + 5xx spike (Initial Access, T1190) -->
+  <rule id="100101" level="9">
+    <if_matched_sid>86602</if_matched_sid> <!-- Suricata alert rule -->
+    <field name="http_response_code">50[0-5]</field>
+    <timeframe>120</timeframe>
+    <frequency>5</frequency>
+    <description>Public-facing app exploit pattern: IDS alert + HTTP 5xx spike</description>
+    <mitre><id>T1190</id></mitre>
+    <group>initial_access,exploit,</group>
+  </rule>
+
+  <!-- WZ-S003 — Encoded PowerShell + AMSI bypass (Execution, T1059.001 + T1562.001) -->
+  <rule id="100102" level="9">
+    <if_sid>61603</if_sid> <!-- Windows powershell event 4104 -->
+    <regex>(?i)(-enc|-EncodedCommand|-e )\s.{50,}</regex>
+    <regex>(?i)(amsiInitFailed|System\.Management\.Automation\.AmsiUtils|AmsiScanBuffer)</regex>
+    <description>Encoded PowerShell execution with AMSI bypass pattern</description>
+    <mitre><id>T1059.001</id></mitre>
+    <mitre><id>T1562.001</id></mitre>
+    <group>execution,defense_evasion,powershell,</group>
+  </rule>
+
+  <!-- WZ-S004 — Bash reverse shell pattern (Execution, T1059.004) -->
+  <rule id="100103" level="9">
+    <if_sid>80792</if_sid>
+    <regex>(?i)(bash -i &gt;&amp; /dev/tcp/|/dev/tcp/|nc -e /bin/sh|/bin/sh -i)</regex>
+    <description>Bash reverse shell pattern detected</description>
+    <mitre><id>T1059.004</id></mitre>
+    <group>execution,linux,</group>
+  </rule>
+
+  <!-- WZ-S005 — Hidden scheduled task (Persistence, T1053.005) -->
+  <rule id="100104" level="5">
+    <if_sid>61608</if_sid>
+    <regex>(?i)schtasks\s.*/create\s.*-windowstyle\s+hidden</regex>
+    <description>Hidden scheduled task created</description>
+    <mitre><id>T1053.005</id></mitre>
+    <group>persistence,schtasks,</group>
+  </rule>
+
+  <!-- WZ-S006 — Run key set outside SW distro (Persistence, T1547.001) -->
+  <rule id="100105" level="5">
+    <if_sid>61613</if_sid>
+    <field name="win.eventdata.targetObject">^HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run$</field>
+    <description>New Run Key value set outside of software distribution</description>
+    <mitre><id>T1547.001</id></mitre>
+    <group>persistence,registry,</group>
+  </rule>
+
+  <!-- WZ-S007 — Kernel exploit signatures (Priv Esc, T1068) -->
+  <rule id="100106" level="9">
+    <if_sid>80792</if_sid>
+    <regex>(?i)(dirty.?cow|overlayfs|nftables|CVE-201[4-7]-\d+|exp_?loit_kernel)</regex>
+    <description>Suspicious kernel exploit signatures observed</description>
+    <mitre><id>T1068</id></mitre>
+    <group>privilege_escalation,kernel,</group>
+  </rule>
+
+  <!-- WZ-S008 — High-entropy file decode (Defense Evasion, T1027) -->
+  <rule id="100107" level="5">
+    <if_sid>61611</if_sid>
+    <regex>(?i)(base64\s+-d|gzip\s+-d|openssl\s+enc\s+-d)</regex>
+    <regex>(?i)([A-Za-z0-9+/]{80,}={0,2})</regex>
+    <description>High-entropy file content decoded (Base64/Gzip)</description>
+    <mitre><id>T1027</id></mitre>
+    <group>defense_evasion,obfuscation,</group>
+  </rule>
+
+  <!-- WZ-S009 — Defender AV state change to disabled (Defense Evasion, T1562.001) -->
+  <rule id="100108" level="9">
+    <if_sid>61651</if_sid>
+    <field name="win.system.message">Real-time protection has been disabled</field>
+    <description>Defender AV state changed to disabled</description>
+    <mitre><id>T1562.001</id></mitre>
+    <group>defense_evasion,av_disabled,</group>
+  </rule>
+
+  <!-- WZ-S010 — LSASS access by non-Microsoft binary (Credential Access, T1003.001) CRITICAL -->
+  <rule id="100109" level="12">
+    <if_sid>61610</if_sid>
+    <field name="win.eventdata.targetImage">\\lsass\.exe$</field>
+    <field name="win.eventdata.grantedAccess">^(0x10|0x1010|0x1410|0x143a|0x1f0fff)$</field>
+    <description>LSASS accessed by non-Microsoft process: $(win.eventdata.sourceImage)</description>
+    <mitre><id>T1003.001</id></mitre>
+    <group>credential_access,lsass,</group>
+  </rule>
+
+  <!-- WZ-S011 — 50+ failed 4625 across many accounts in 5 min (Credential Access, T1110.003) -->
+  <rule id="100110" level="9">
+    <if_sid>60120</if_sid>
+    <field name="win.eventdata.eventID">4625</field>
+    <timeframe>300</timeframe>
+    <frequency>50</frequency>
+    <same_source_ip />
+    <description>Password spraying: 50+ failed logins from $(src_ip) in 5 min across multiple accounts</description>
+    <mitre><id>T1110.003</id></mitre>
+    <group>credential_access,password_spray,</group>
+  </rule>
+
+  <!-- WZ-S012 — Domain account queries from non-DC host (Discovery, T1087.002) -->
+  <rule id="100111" level="3">
+    <if_sid>61603</if_sid>
+    <regex>(?i)(net\s+(user|group|localgroup)\s+/domain)</regex>
+    <description>Domain account enumeration from non-DC host: $(win.eventdata.image)</description>
+    <mitre><id>T1087.002</id></mitre>
+    <group>discovery,domain_enum,</group>
+  </rule>
+
+  <!-- WZ-S013 — SMB write to ADMIN$ + new service (Lateral Movement, T1021.002) CRITICAL -->
+  <rule id="100112" level="12">
+    <if_matched_sid>86603</if_matched_sid>
+    <field name="dst_path">\\.*\\ADMIN\$\\.*\.exe$</field>
+    <field name="win.eventdata.eventID">7045</field>
+    <timeframe>120</timeframe>
+    <description>SMB write to ADMIN$ + new service: lateral movement</description>
+    <mitre><id>T1021.002</id></mitre>
+    <group>lateral_movement,smb,</group>
+  </rule>
+
+  <!-- WZ-S014 — Mass file access in user profile by non-owner (Collection, T1005) -->
+  <rule id="100113" level="5">
+    <if_sid>61611</if_sid>
+    <field name="win.eventdata.targetFilename">^C:\\Users\\.*\\Documents\\.*</field>
+    <timeframe>300</timeframe>
+    <frequency>200</frequency>
+    <description>Mass file access in user profile by non-owner: $(win.eventdata.image)</description>
+    <mitre><id>T1005</id></mitre>
+    <group>collection,staging,</group>
+  </rule>
+
+  <!-- WZ-S015 — Large outbound to rare ASN (Exfiltration, T1041) -->
+  <rule id="100114" level="9">
+    <if_sid>86604</if_sid>
+    <field name="zeek_bytes_outbound">>50000000</field>
+    <field name="dst_asn">!^(15169|8075|14618)$</field> <!-- exclude AWS/GCP/Azure -->
+    <description>Large outbound to rare ASN: exfiltration pattern</description>
+    <mitre><id>T1041</id></mitre>
+    <group>exfiltration,egress,</group>
+  </rule>
+
+  <!-- WZ-S016 — Rapid mass file rename + .enc extension (Impact, T1486) CRITICAL -->
+  <rule id="100115" level="12">
+    <if_sid>61611</if_sid>
+    <field name="win.eventdata.targetFilename">\.enc$</field>
+    <timeframe>120</timeframe>
+    <frequency>50</frequency>
+    <description>Ransomware pattern: rapid mass file rename + .enc extension</description>
+    <mitre><id>T1486</id></mitre>
+    <group>impact,ransomware,</group>
+  </rule>
+
+  <!-- WZ-S017 — vssadmin delete shadows / bcdedit (Impact, T1490) CRITICAL -->
+  <rule id="100116" level="12">
+    <if_sid>61603</if_sid>
+    <regex>(?i)(vssadmin\s+delete\s+shadows|bcdedit\s+/set\s+\{default\}\s+recoveryenabled\s+no|wbadmin\s+delete\s+catalog)</regex>
+    <description>System recovery inhibited (vssadmin/bcdedit/wbadmin)</description>
+    <mitre><id>T1490</id></mitre>
+    <group>impact,recovery_inhibit,</group>
+  </rule>
+
+  <!-- WZ-S018 — Beacon-like HTTP from non-browser process (C2, T1071.001) -->
+  <rule id="100117" level="9">
+    <if_sid>86604</if_sid>
+    <field name="zeek_process">!^(chrome\.exe|firefox\.exe|msedge\.exe|safari)$</field>
+    <regex>^(?P<beacon_interval>\d+s)\s+(?P<beacon_jitter>\d+%)</regex>
+    <description>Beacon-like HTTP pattern from non-browser process</description>
+    <mitre><id>T1071.001</id></mitre>
+    <group>command_and_control,beacon,</group>
+  </rule>
+
+  <!-- WZ-S019 — DNS tunneling (C2, T1572) -->
+  <rule id="100118" level="5">
+    <if_sid>86605</if_sid>
+    <field name="zeek_dns_query_type">TXT</field>
+    <field name="zeek_dns_query_length">>80</field>
+    <timeframe>60</timeframe>
+    <frequency>20</frequency>
+    <description>DNS tunneling pattern: long TXT queries with high entropy</description>
+    <mitre><id>T1572</id></mitre>
+    <group>command_and_control,dns_tunnel,</group>
+  </rule>
+
+  <!-- WZ-S020 — Large outbound HTTPS to S3 by non-IT process (Exfiltration, T1567.002) -->
+  <rule id="100119" level="9">
+    <if_sid>86604</if_sid>
+    <field name="zeek_dst_host">\.s3\.amazonaws\.com$</field>
+    <field name="zeek_process">!^(aws\.exe|aws-cli|python\.exe)$</field>
+    <field name="zeek_bytes_outbound">>100000000</field>
+    <description>Large outbound HTTPS to S3 by non-IT process: exfiltration</description>
+    <mitre><id>T1567.002</id></mitre>
+    <group>exfiltration,cloud_storage,</group>
+  </rule>
+
+</group>

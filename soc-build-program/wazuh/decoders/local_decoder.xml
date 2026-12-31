@@ -1,0 +1,93 @@
+<!-- wazuh/decoders/local_decoder.xml
+     Custom decoders for Week 2 multi-source telemetry pipeline.
+     Includes Palo Alto (threat + traffic + URL), Fortinet, Cisco ASA,
+     Suricata JSON, Zeek JSON, AWS CloudTrail, Azure AD Sign-in Logs. -->
+
+<decoder name="paloalto-custom">
+  <prematch>^<\d+>\d+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+</prematch>
+  <regex>^<\d+>(\d+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+)</regex>
+  <order>time, host, vsys, rt, src, sport, dst, dport, proto, app, action, sent, rcvd, session_id, snat, dnat, rule, srcuser, dstuser</order>
+</decoder>
+
+<decoder name="paloalto-threat">
+  <parent>paloalto-custom</parent>
+  <prematch>^THREAT,</prematch>
+  <regex>^THREAT,(\S+),(\S+),(\S+),(\S+),(\S+),(\S+),(\S+),(\S+),(\S+),(\S+)</regex>
+  <order>pcap_id, threat_id, threat_name, category, severity, direction, filename, http_host, http_url, http_method</order>
+</decoder>
+
+<decoder name="paloalto-traffic">
+  <parent>paloalto-custom</parent>
+  <prematch>^TRAFFIC,</prematch>
+  <regex>^TRAFFIC,(\S+),(\S+),(\S+),(\S+),(\S+),(\S+),(\S+),(\S+),(\S+),(\S+)</regex>
+  <order>bytes_sent, bytes_rcvd, packets_sent, packets_rcvd, bytes_total, packets_total, session_end_reason, action, repeat_count, session_state</order>
+</decoder>
+
+<decoder name="paloalto-url">
+  <parent>paloalto-custom</parent>
+  <prematch>^URL,</prematch>
+  <regex>^URL,(\S+),(\S+),(\S+),(\S+),(\S+),(\S+),(\S+),(\S+)</regex>
+  <order>url_category, http_method, http_user_agent, referer, content_type, url, srcuser, dstuser</order>
+</decoder>
+
+<!-- Fortinet FortiGate syslog decoder -->
+<decoder name="fortigate">
+  <prematch>^<\d+>date=\S+ time=\S+ devname=\S+ \S+ \S+</prematch>
+  <regex>^<\d+>date=(\S+) time=(\S+) devname=(\S+) devid=(\S+) logid=(\S+) type=(\S+) subtype=(\S+) \S+</regex>
+  <order>forti_date, forti_time, devname, devid, logid, logtype, subtype</order>
+</decoder>
+
+<decoder name="fortigate-utm">
+  <parent>fortigate</parent>
+  <prematch>^<\d+>date=\S+ time=\S+ devname=\S+ \S+ action=</prematch>
+  <regex>action=(\S+) srcip=(\S+) dstip=(\S+) srcport=(\S+) dstport=(\S+) service=(\S+) url=(\S+)</regex>
+  <order>action, srcip, dstip, srcport, dstport, service, url</order>
+</decoder>
+
+<!-- Cisco ASA syslog decoder (severity + message id + src/dst) -->
+<decoder name="cisco-asa">
+  <prematch>^<\d+>\w+ \d+ \d+:\d+:\d+ %ASA-</prematch>
+  <regex>^<\d+>(\w+) (\d+) (\d+:\d+:\d+) %ASA-(\d+)-(\d+): (.*)$</regex>
+  <order>month, day, time, severity, msgid, raw_msg</order>
+</decoder>
+
+<decoder name="cisco-asa-conn">
+  <parent>cisco-asa</parent>
+  <regex>^.* Teardown (\S+) connection \d+ for (\S+):(\S+) to (\S+):(\S+)</regex>
+  <order>conn_proto, src_ip, src_port, dst_ip, dst_port</order>
+</decoder>
+
+<!-- Suricata JSON via syslog -->
+<decoder name="suricata-json">
+  <prematch>^{\"timestamp\".*\"event_type\"</prematch>
+  <regex>^{"timestamp":"(\S+)","flow_id":\d+,"event_type":"(\S+)",</regex>
+  <order>suricata_timestamp, suricata_event_type</order>
+</decoder>
+
+<!-- Zeek conn.log JSON via syslog -->
+<decoder name="zeek-conn">
+  <prematch>^{\"ts\":\S+,\"uid\".*\"conn\"</prematch>
+  <regex>^{"ts":"(\S+)","uid":"(\S+)","id.orig_h":"(\S+)","id.orig_p":(\d+),"id.resp_h":"(\S+)","id.resp_p":(\d+),"proto":"(\S+)"</regex>
+  <order>zeek_ts, zeek_uid, src_ip, src_port, dst_ip, dst_port, proto</order>
+</decoder>
+
+<!-- AWS CloudTrail JSON (shipped via Kinesis -> Logstash -> Wazuh) -->
+<decoder name="aws-cloudtrail">
+  <prematch>^{\"eventVersion\":\"1\.\\d+\".*\"eventSource\"</prematch>
+  <regex>^{"eventVersion":"(\S+)","eventTime":"(\S+)","eventSource":"(\S+)","eventName":"(\S+)","sourceIPAddress":"(\S+)","userIdentity":"(\S+)"</regex>
+  <order>ct_version, ct_time, ct_source, ct_event, ct_srcip, ct_user</order>
+</decoder>
+
+<!-- Azure AD Sign-in JSON (shipped via Event Hub -> Logstash -> Wazuh) -->
+<decoder name="azure-ad-signin">
+  <prematch>^{\"time\":\S+,\"resourceId\".*\"SignIn\"</prematch>
+  <regex>^{"time":"(\S+)","resourceId":"(\S+)","operationName":"(\S+)","location":"(\S+)","identity":"(\S+)","ipAddress":"(\S+)"</regex>
+  <order>aad_time, aad_resource, aad_operation, aad_location, aad_user, aad_srcip</order>
+</decoder>
+
+<!-- Microsoft 365 Defender alert JSON -->
+<decoder name="m365-defender">
+  <prematch>^{\"AlertId\":\S+,.*\"Severity\"</prematch>
+  <regex>^{"AlertId":"(\S+)","Title":"(\S+)","Severity":"(\S+)","Category":"(\S+)","Status":"(\S+)","MachineId":"(\S+)"</regex>
+  <order>m365_alert_id, m365_title, m365_severity, m365_category, m365_status, m365_machine_id</order>
+</decoder>

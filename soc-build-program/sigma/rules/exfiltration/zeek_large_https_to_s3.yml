@@ -1,0 +1,44 @@
+title: Large outbound HTTPS to S3 by non-IT process
+id: a4b9c1f2-3b41-4d2e-9c1d-1f6e2c8b3a20
+status: stable
+description: |
+  Detects large outbound HTTPS transfers (more than 100MB) to Amazon S3 by a
+  process that is not on the approved IT tooling list (aws-cli, python with
+  boto3, the official AWS SDK, internal IT scripts). This is the exfiltration
+  pattern most often seen in insider data theft cases.
+author: HSb Detection Engineering
+date: 2026-11-15
+references:
+  - https://attack.mitre.org/techniques/T1567/002/
+tags:
+  - attack.exfiltration
+  - attack.t1567.002
+logsource:
+  product: zeek
+  service: conn
+detection:
+  selection_s3:
+    id.resp_h|endswith: ".s3.amazonaws.com"
+    id.resp_h|contains:
+      - "s3-"
+      - ".amazonaws.com"
+    orig_bytes|gt: 100000000
+  filter_it_process:
+    process|endswith:
+      - "aws.exe"
+      - "aws-cli"
+      - "python.exe"
+      - "s3cmd"
+    user|contains:
+      - "DOMAIN\\svc_backup"
+      - "DOMAIN\\svc_it_ops"
+  condition: selection_s3 and not filter_it_process
+falsepositives:
+  - Approved S3 sync from CI pipelines (allowlist the runner account)
+  - Approved vendor upload portal (allowlist the destination bucket)
+level: high
+# --- (Wazuh mapping notes below) ---
+# Wazuh rule mapping: 100119 (WZ-S020)
+# Source logs: Zeek conn.log + AWS CloudTrail PutObject events
+# Severity: High
+# Response: Revoke S3 token immediately; quantify exfil size; engage IR + HR for insider cases

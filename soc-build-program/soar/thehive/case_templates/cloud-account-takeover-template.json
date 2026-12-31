@@ -1,0 +1,38 @@
+{
+  "name": "Cloud Account Compromise Investigation — IR Template",
+  "description": "TheHive case template for cloud-side ATO (WZ-S001 — Azure AD sign-in from new geo, and WZ-S020 — exfiltration to S3). Covers Azure AD, AWS IAM, and Microsoft 365 Defender scenarios.",
+  "severity": 3,
+  "tlp": 2,
+  "pap": 2,
+  "tags": ["cloud", "ato", "auto"],
+  "tasks": [
+    {"title": "Confirm via out-of-band verification (call user, not email or chat)", "order": 1, "group": "triage", "mandatory": true},
+    {"title": "Revoke all active sessions for the cloud account (Azure AD + AWS STS)", "order": 2, "group": "contain", "mandatory": true},
+    {"title": "Block the malicious source IP via Conditional Access + AWS NACL", "order": 3, "group": "contain", "mandatory": true},
+    {"title": "Review last 30d of activity for the cloud account (CloudTrail + Azure AD)", "order": 4, "group": "scope", "mandatory": true},
+    {"title": "Identify all cloud resources created or modified by the account in last 7d", "order": 5, "group": "scope", "mandatory": true},
+    {"title": "Identify IAM roles / policies the account assumed in last 7d", "order": 6, "group": "scope", "mandatory": true},
+    {"title": "If S3 exfiltration: list bucket contents accessed + log export for IR", "order": 7, "group": "scope", "mandatory": true},
+    {"title": "If S3 exfiltration: revoke all access keys for the IAM principal", "order": 8, "group": "contain", "mandatory": true},
+    {"title": "Force password reset + MFA re-registration for affected user", "order": 9, "group": "contain", "mandatory": true},
+    {"title": "Identify other accounts that authenticated from same source IP", "order": 10, "group": "scope", "mandatory": true},
+    {"title": "Determine initial access (phishing, token theft, MFA fatigue, password reuse)", "order": 11, "group": "scope", "mandatory": true},
+    {"title": "Engage Legal + DPO if customer data accessed in S3 buckets", "order": 12, "group": "comms", "mandatory": true},
+    {"title": "Notify cloud provider (Azure / AWS) support for attacker account remediation", "order": 13, "group": "comms", "mandatory": false},
+    {"title": "Post-incident review + detection-tuning backlog entry", "order": 14, "group": "review", "mandatory": true}
+  ],
+  "customFields": [
+    {"name": "cloud_provider", "type": "string", "options": ["azure", "aws", "gcp", "m365"]},
+    {"name": "compromised_account", "type": "string"},
+    {"name": "attacker_source_ip", "type": "string"},
+    {"name": "attacker_geo", "type": "string"},
+    {"name": "data_accessed_class", "type": "string", "options": ["none", "internal", "customer_pii", "financial", "regulated"]},
+    {"name": "iam_actions_taken", "type": "string"},
+    {"name": "regulatory_notification_required", "type": "boolean"}
+  ],
+  "metrics": [
+    {"name": "time_to_session_revoke_min", "target": 5},
+    {"name": "time_to_ip_block_min", "target": 10},
+    {"name": "data_accessed_class", "target": "none"}
+  ]
+}

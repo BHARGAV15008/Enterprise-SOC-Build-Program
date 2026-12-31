@@ -1,0 +1,36 @@
+{
+  "name": "Account Takeover Investigation — IR Template",
+  "description": "TheHive case template for confirmed account takeover (WZ-S001, WZ-S011 with intel enrichment). Triggered by SOAR playbook disable-ad-account. Covers on-prem AD and Azure AD ATO investigations.",
+  "severity": 3,
+  "tlp": 2,
+  "pap": 2,
+  "tags": ["ato", "credential_access", "auto", "soar-w2"],
+  "tasks": [
+    {"title": "Confirm ATO via out-of-band verification with user (call manager, not email)", "order": 1, "group": "triage", "mandatory": true},
+    {"title": "Disable account via SOAR (auto-executed before case opens)", "order": 2, "group": "contain", "mandatory": true},
+    {"title": "Revoke all active Kerberos tickets + Azure AD refresh tokens", "order": 3, "group": "contain", "mandatory": true},
+    {"title": "Force MFA re-registration (auto-executed before case opens)", "order": 4, "group": "contain", "mandatory": true},
+    {"title": "Review last 30d of sign-in log for the affected user (Azure AD + on-prem)", "order": 5, "group": "scope", "mandatory": true},
+    {"title": "Identify other accounts that signed in from the same malicious source IP", "order": 6, "group": "scope", "mandatory": true},
+    {"title": "Block source IP at perimeter + Conditional Access policy", "order": 7, "group": "contain", "mandatory": true},
+    {"title": "Force password reset for affected user + peers in same role", "order": 8, "group": "contain", "mandatory": true},
+    {"title": "Determine initial access vector (phishing, token theft, password reuse)", "order": 9, "group": "scope", "mandatory": true},
+    {"title": "If phishing: pull email from quarantine + check for other recipients", "order": 10, "group": "scope", "mandatory": true},
+    {"title": "If token theft: revoke all OAuth grants the user has consented to", "order": 11, "group": "contain", "mandatory": true},
+    {"title": "Engage HR if insider indicators (off-hours access, data exfiltration)", "order": 12, "group": "comms", "mandatory": true},
+    {"title": "Notify Legal if customer data was accessed", "order": 13, "group": "comms", "mandatory": true},
+    {"title": "Post-incident review + detection-tuning backlog entry", "order": 14, "group": "review", "mandatory": true}
+  ],
+  "customFields": [
+    {"name": "target_user", "type": "string"},
+    {"name": "ato_initial_access_vector", "type": "string", "options": ["phishing", "password_reuse", "token_theft", "mfa_fatigue", "unknown"]},
+    {"name": "peer_accounts_affected", "type": "string"},
+    {"name": "data_accessed", "type": "boolean"},
+    {"name": "regulatory_notification_required", "type": "boolean"}
+  ],
+  "metrics": [
+    {"name": "time_to_disable_min", "target": 5},
+    {"name": "time_to_kerberos_revoke_min", "target": 10},
+    {"name": "time_to_mfa_reregister_min", "target": 15}
+  ]
+}

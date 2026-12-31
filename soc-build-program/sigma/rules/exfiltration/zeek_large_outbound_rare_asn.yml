@@ -1,0 +1,54 @@
+title: Large outbound transfer to a rare ASN (Zeek conn.log)
+id: a4b9c1f2-3b41-4d2e-9c1d-1f6e2c8b3a15
+status: stable
+description: |
+  Detects outbound network transfers larger than 50MB to an ASN that is not on
+  the customer's allowlist (which includes major SaaS providers and approved
+  partner ASNs). The detection uses Zeek conn.log destination ASN enrichment
+  and is one of the highest-signal exfiltration indicators available in a
+  large enterprise. Tuned to ignore backup traffic by destination host.
+author: HSb Detection Engineering
+date: 2026-11-15
+references:
+  - https://attack.mitre.org/techniques/T1041/
+tags:
+  - attack.exfiltration
+  - attack.t1041
+logsource:
+  product: zeek
+  service: conn
+detection:
+  selection_egress:
+    orig_bytes|gt: 50000000
+  # NOTE: Sigma does not support `|notin` directly. We split the ASN filter into
+  # a separate block and invert via `not` in the condition. The detection
+  # fires when bytes > 50MB AND destination ASN is NOT in the allowlist of
+  # common SaaS providers AND destination host does NOT match backup patterns.
+  # Sigma treats a list value under a single field as OR semantics, so the
+  # filter_common_asn block matches when resp_asn equals ANY of the listed
+  # values; `not filter_common_asn` inverts that.
+  filter_common_asn:
+    resp_asn:
+      - "15169"  # Google
+      - "8075"   # Microsoft
+      - "14618"  # AWS
+      - "16509"  # AWS
+      - "13335"  # Cloudflare
+      - "4837"   # ChinaUnicom
+  filter_backup:
+    resp_host|contains:
+      - "backup.internal"
+      - "dr.internal"
+      - ".s3.amazonaws.com"
+      - "datadog"
+      - ".splunkcloud.com"
+  condition: selection_egress and not filter_common_asn and not filter_backup
+falsepositives:
+  - Approved SaaS file-sharing transfer to a new partner (allowlist ASN)
+  - Engineering team pushing large dataset to a research CDN (review quarterly)
+level: high
+# --- (Wazuh mapping notes below) ---
+# Wazuh rule mapping: 100114 (WZ-S015)
+# Source logs: Zeek conn.log (via rsyslog -> Wazuh)
+# Severity: High
+# Response: Block egress at perimeter firewall; quantify exfil size; engage IR

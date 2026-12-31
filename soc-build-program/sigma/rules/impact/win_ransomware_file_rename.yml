@@ -1,0 +1,44 @@
+title: Ransomware pattern — rapid mass file rename + .enc extension
+id: a4b9c1f2-3b41-4d2e-9c1d-1f6e2c8b3a16
+status: stable
+description: |
+  Detects a rapid mass file rename pattern (more than 50 renames in 120s) where
+  the new filename ends in a known ransomware extension (.enc, .locked, .crypto,
+  .crypted, .locky, .ryuk, .conti, .revil, .akira). The aggregation window is
+  tuned to fire on the *first* detection within the window so the SOC has the
+  earliest possible signal to begin host isolation.
+author: HSb Detection Engineering
+date: 2026-11-15
+references:
+  - https://attack.mitre.org/techniques/T1486/
+tags:
+  - attack.impact
+  - attack.t1486
+logsource:
+  product: windows
+  category: file_event
+detection:
+  selection_extension:
+    TargetFilename|endswith:
+      - ".enc"
+      - ".locked"
+      - ".crypto"
+      - ".crypted"
+      - ".locky"
+      - ".ryuk"
+      - ".conti"
+      - ".revil"
+      - ".akira"
+      - ".blackcat"
+  timeframe: 2m
+  condition: selection_extension
+  # aggregation (preserve for Wazuh XML conversion):| count() > 50
+falsepositives:
+  - Approved file-encryption product (allowlist the process)
+  - Developer CI artifact rename scripts (allowlist the source directory)
+level: critical
+# --- (Wazuh mapping notes below) ---
+# Wazuh rule mapping: 100115 (WZ-S016) — CRITICAL
+# Source logs: Sysmon EID 11 (file create) + 23 (file delete)
+# Severity: Critical
+# Response: Isolate; activate IR; preserve originals on immutable storage; notify CISO + Legal

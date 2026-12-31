@@ -1,0 +1,39 @@
+title: Hidden scheduled task created
+id: a4b9c1f2-3b41-4d2e-9c1d-1f6e2c8b3a05
+status: stable
+description: |
+  Detects the creation of a Windows scheduled task with the hidden window style
+  flag. Legitimate scheduled task creation by IT automation uses the default
+  window mode; the /windowstyle hidden flag is rare and most often associated
+  with persistence mechanisms that try to keep execution invisible to the user.
+  Correlated with Event ID 4698 (task registration) and Sysmon EID 1.
+author: HSb Detection Engineering
+date: 2026-11-15
+references:
+  - https://attack.mitre.org/techniques/T1053/005/
+tags:
+  - attack.persistence
+  - attack.t1053.005
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection_schtasks:
+    Image|endswith: \schtasks.exe
+    CommandLine|contains|all:
+      - "/create"
+      - "hidden"
+  filter_legit_origin:
+    User|contains:
+      - "NT AUTHORITY\\SYSTEM"
+    CommandLine|contains:
+      - "\\Microsoft\\Windows\\"
+  condition: selection_schtasks and not filter_legit_origin
+falsepositives:
+  - Approved Windows installer that legitimately hides its task UI (allowlist)
+level: medium
+# --- (Wazuh mapping notes below) ---
+# Wazuh rule mapping: 100104 (WZ-S005)
+# Source logs: Windows Security Event 4698 + Sysmon EID 1 + 12 (WEF -> Wazuh)
+# Severity: Medium
+# Response: Quarantine host; dump task XML; review Task Scheduler with the user

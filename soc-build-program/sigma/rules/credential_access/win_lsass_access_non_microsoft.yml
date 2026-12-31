@@ -1,0 +1,49 @@
+title: LSASS Memory Access by Non-Microsoft Process
+id: 0eb2107b-a596-422e-b7a5-48cf21c12df8
+status: stable
+description: |
+  Detects a non-Microsoft process accessing LSASS memory, which is consistent
+  with credential dump activity such as Mimikatz, procdump, or comsvcs MiniDump.
+  Granted access masks are tuned to the known dump signatures (0x10, 0x1010,
+  0x1410, 0x143a, 0x1f0fff). LSASS access by a Microsoft binary in System32 /
+  SysWOW64 / Program Files is filtered out as legitimate.
+author: HSb Detection Engineering
+date: 2026-11-15
+references:
+  - https://attack.mitre.org/techniques/T1003/001/
+  - https://cyberwardog.blogspot.com/2017/03/chronicles-of-threat-hunter.html
+tags:
+  - attack.credential_access
+  - attack.t1003.001
+logsource:
+  product: windows
+  category: process_access
+detection:
+  selection:
+    TargetImage|endswith: \lsass.exe
+    GrantedAccess|contains:
+      - "0x10"
+      - "0x1010"
+      - "0x1410"
+      - "0x143a"
+      - "0x1f0fff"
+  filter_microsoft:
+    SourceImage|startswith:
+      - "C:\\Windows\\System32\\"
+      - "C:\\Windows\\SysWOW64\\"
+      - "C:\\Program Files\\"
+      - "C:\\Program Files (x86)\\"
+    SourceImage|endswith:
+      - \MsMpEng.exe
+      - \NisSrv.exe
+      - \svchost.exe
+  condition: selection and not filter_microsoft
+falsepositives:
+  - Legitimate third-party EDR touching LSASS (allowlist the binary)
+  - Approved credential-management tools (handle via exception workflow)
+level: high
+# --- (Wazuh mapping notes below) ---
+# Wazuh rule mapping: 100109 (WZ-S010) — CRITICAL
+# Source logs: Sysmon EID 10 (process_access)
+# Severity: Critical
+# Response: Isolate; dump LSASS for IR; reset creds; engage IR lead; notify CISO

@@ -1,0 +1,35 @@
+{
+  "name": "Lateral Movement Investigation — IR Template",
+  "description": "TheHive case template for lateral movement detections (WZ-S013 — SMB write to ADMIN$ + new service). Covers PsExec-style attacks, Cobalt Strike lateral modules, and WMI-based propagation.",
+  "severity": 3,
+  "tlp": 2,
+  "pap": 2,
+  "tags": ["lateral_movement", "auto"],
+  "tasks": [
+    {"title": "Identify source host of SMB write (correlate Wazuh srcip with asset inventory)", "order": 1, "group": "triage", "mandatory": true},
+    {"title": "Identify target host and the new service binary", "order": 2, "group": "triage", "mandatory": true},
+    {"title": "Capture service binary for forensic analysis + sandbox detonation", "order": 3, "group": "preserve", "mandatory": true},
+    {"title": "Isolate BOTH source and target hosts (auto-executed by SOAR W1)", "order": 4, "group": "contain", "mandatory": true},
+    {"title": "Hunt for the same service binary hash across the entire EDR fleet", "order": 5, "group": "scope", "mandatory": true},
+    {"title": "Pull RDP logon history (EID 4624 LogonType=10) for the source host in last 24h", "order": 6, "group": "scope", "mandatory": true},
+    {"title": "Pull WMI Activity log (Microsoft-Windows-WMI-Activity/Operational) for source host", "order": 7, "group": "scope", "mandatory": true},
+    {"title": "Reset credentials for any account that authenticated to the source host in last 24h", "order": 8, "group": "contain", "mandatory": true},
+    {"title": "Block C2 IOCs from captured binary at perimeter + resolver", "order": 9, "group": "contain", "mandatory": true},
+    {"title": "Identify patient zero by tracing source-host infection vector backwards", "order": 10, "group": "scope", "mandatory": true},
+    {"title": "Engage IR retainer if attacker dwell time > 4 hours", "order": 11, "group": "comms", "mandatory": true},
+    {"title": "Post-incident review + detection-tuning backlog entry", "order": 12, "group": "review", "mandatory": true}
+  ],
+  "customFields": [
+    {"name": "source_host", "type": "string"},
+    {"name": "target_host", "type": "string"},
+    {"name": "service_binary_hash", "type": "string"},
+    {"name": "malware_family", "type": "string"},
+    {"name": "dwell_time_hours", "type": "float"},
+    {"name": "hosts_affected_count", "type": "integer"}
+  ],
+  "metrics": [
+    {"name": "time_to_dual_isolate_min", "target": 5},
+    {"name": "time_to_edr_hunt_min", "target": 30},
+    {"name": "hosts_affected", "target": 1}
+  ]
+}

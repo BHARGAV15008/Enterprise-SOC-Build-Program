@@ -1,0 +1,66 @@
+{
+  "scoring_function": "weighted_geometric_mean",
+  "version": 1,
+  "weights": {
+    "feed_reliability": 0.30,
+    "indicator_age_days": 0.20,
+    "sighting_count": 0.20,
+    "tlp_classification": 0.15,
+    "source_diversity": 0.15
+  },
+  "feed_reliability_table": {
+    "CISA KEV":        95,
+    "CISA STIX/TAXII": 90,
+    "MISP community":  70,
+    "AlienVault OTX":  60,
+    "Customer IR team": 95,
+    "Honey-attacker":  50,
+    "VirusTotal API":  65
+  },
+  "age_decay": {
+    "0-7_days": 1.0,
+    "8-30_days": 0.7,
+    "31-90_days": 0.4,
+    "90+_days": 0.1
+  },
+  "sighting_count_buckets": {
+    "0_sightings": 0.0,
+    "1_sighting": 0.3,
+    "2-5_sightings": 0.6,
+    "6-20_sightings": 0.85,
+    "20+_sightings": 1.0
+  },
+  "tlp_score": {
+    "TLP:RED":  1.0,
+    "TLP:AMBER+STRICT": 0.95,
+    "TLP:AMBER": 0.85,
+    "TLP:GREEN": 0.65,
+    "TLP:CLEAR": 0.50
+  },
+  "source_diversity_score": {
+    "1_source": 0.30,
+    "2_sources": 0.60,
+    "3_sources": 0.85,
+    "4+_sources": 1.00
+  },
+  "thresholds": {
+    "auto_ticket_below": 50,
+    "auto_ticket_at": 50,
+    "auto_create_thehive_case_at": 70,
+    "auto_trigger_soar_at": 90,
+    "auto_block_at_firewall_at": 95
+  },
+  "auto_actions_by_score": {
+    "0-50":   "available_for_hunt_queries_only",
+    "50-70":  "tag_alert_for_triage",
+    "70-90":  "auto_create_thehive_case + jira_ticket",
+    "90-95":  "auto_trigger_soar_workflow_isolate_host_or_disable_user",
+    "95-100": "auto_block_at_firewall + auto_trigger_soar"
+  },
+  "retro_search": {
+    "cache_backend": "redis",
+    "cache_ttl_days": 30,
+    "historical_window_days": 90,
+    "schedule_cron": "0 2 * * *"
+  }
+}

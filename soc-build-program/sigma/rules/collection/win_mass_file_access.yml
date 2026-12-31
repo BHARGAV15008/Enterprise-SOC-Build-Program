@@ -1,0 +1,38 @@
+title: Mass file access in user profile by non-owner
+id: a4b9c1f2-3b41-4d2e-9c1d-1f6e2c8b3a14
+status: stable
+description: |
+  Detects a process that opens more than 200 files in another user's Documents
+  within a 5-minute window, where the accessing account is not the file owner.
+  This is the staging pattern observed in ransomware precursor activity and
+  insider data exfiltration cases. Tuned to the customer's homedir layout.
+author: HSb Detection Engineering
+date: 2026-11-15
+references:
+  - https://attack.mitre.org/techniques/T1005/
+tags:
+  - attack.collection
+  - attack.t1005
+logsource:
+  product: windows
+  category: file_event
+detection:
+  selection_target:
+    TargetFilename|contains:
+      - "C:\\Users\\"
+      - "\\Documents\\"
+      - "\\Desktop\\"
+  filter_owner:
+    User|contains: "%TargetFilenameUser%"
+  timeframe: 5m
+  condition: selection_target and not filter_owner
+  # aggregation (preserve for Wazuh XML conversion):| count(TargetFilename) by Image > 200
+falsepositives:
+  - Backup service accounts (allowlist the agent)
+  - Enterprise search indexer (allowlist)
+level: medium
+# --- (Wazuh mapping notes below) ---
+# Wazuh rule mapping: 100113 (WZ-S014)
+# Source logs: Sysmon EID 11 (file create)
+# Severity: Medium
+# Response: Capture access list; interview user; correlate with C2 detections

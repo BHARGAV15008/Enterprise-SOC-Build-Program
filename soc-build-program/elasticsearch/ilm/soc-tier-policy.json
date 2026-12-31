@@ -1,0 +1,93 @@
+{
+  "policy": {
+    "description": "SOC hot/warm/cold/archive tiering — 0-7d hot, 7-30d warm, 30-90d cold, 90-365d archive",
+    "default_state": "hot",
+    "schema_version": 1,
+    "states": [
+      {
+        "name": "hot",
+        "actions": [
+          {
+            "allocate": {
+              "number_of_replicas": 1,
+              "include": { "data_tier": "hot" }
+            }
+          },
+          { "set_priority": { "priority": 100 } },
+          { "forcemerge": { "max_num_segments": 1 } }
+        ],
+        "transitions": [
+          {
+            "unattended": true,
+            "to": "warm",
+            "conditions": { "min_age": "7d" }
+          }
+        ]
+      },
+      {
+        "name": "warm",
+        "actions": [
+          {
+            "allocate": {
+              "number_of_replicas": 1,
+              "include": { "data_tier": "warm" }
+            }
+          },
+          { "set_priority": { "priority": 50 } },
+          { "forcemerge": { "max_num_segments": 1 } },
+          { "shrink": { "number_of_shards": 1 } }
+        ],
+        "transitions": [
+          {
+            "unattended": true,
+            "to": "cold",
+            "conditions": { "min_age": "30d" }
+          }
+        ]
+      },
+      {
+        "name": "cold",
+        "actions": [
+          {
+            "allocate": {
+              "number_of_replicas": 0,
+              "include": { "data_tier": "cold" }
+            }
+          },
+          { "set_priority": { "priority": 25 } },
+          { "freeze": {} }
+        ],
+        "transitions": [
+          {
+            "unattended": true,
+            "to": "archive",
+            "conditions": { "min_age": "90d" }
+          }
+        ]
+      },
+      {
+        "name": "archive",
+        "actions": [
+          {
+            "allocate": {
+              "number_of_replicas": 0,
+              "include": { "data_tier": "archive" }
+            }
+          },
+          { "set_priority": { "priority": 0 } },
+          {
+            "snapshot": {
+              "repository": "soc-archive-s3",
+              "snapshot_name": "<soc-archive-{now/d}>"
+            }
+          },
+          { "wait_for_snapshot": { "snapshot_name": "soc-archive-{now/d}" } },
+          { "delete": {} }
+        ]
+      }
+    ],
+    "ism_template": [
+      { "index_patterns": ["wazuh-alerts-*", "wazuh-archives-*", "suricata-*", "zeek-*"], "priority": 100 }
+    ]
+  }
+}

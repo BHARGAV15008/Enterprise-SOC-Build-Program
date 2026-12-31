@@ -1,0 +1,181 @@
+# emulation/atomic_red_team/atomic-tests-plan.yaml
+# Week 3 Atomic Red Team execution plan — runs 20 atomic tests, one per Sigma rule,
+# in a quarantined lab VLAN that mirrors the production network. Each test produces
+# a ground-truth timestamp against which detection latency is measured.
+#
+# Pre-flight:
+#   pip install atomic-red-team Invoke-AtomicRedTeam
+#   git clone https://github.com/redcanaryco/atomic-red-team /opt/atomic-red-team
+#
+# Run:
+#   Invoke-AtomicRedTeam -AtomicFilePath /opt/atomic-red-team/atomics/ -Checklist atomic-tests-plan.yaml
+
+plan_name: HSb Week 3 — Sigma validation via Atomic Red Team
+target_environment: lab-quarantine-vlan
+ground_truth_log: /var/log/HSb/emulation-ground-truth.jsonl
+tests:
+
+  - id: WZ-S001
+    technique: T1078.004
+    atomic: T1078-004
+    description: "Cloud account login from new geo (Azure AD simulated sign-in)"
+    command: "Invoke-AtomicTest T1078-004"
+    expected_detection_rule: 100100
+    expected_max_latency_seconds: 300
+
+  - id: WZ-S002
+    technique: T1190
+    atomic: T1190
+    description: "Public-facing app exploit + IDS alert + 5xx spike"
+    command: "Invoke-AtomicTest T1190 -InputArgs @{target='lab-app-01'}"
+    expected_detection_rule: 100101
+    expected_max_latency_seconds: 120
+
+  - id: WZ-S003
+    technique: T1059.001
+    atomic: T1059.001
+    description: "Encoded PowerShell with AMSI bypass pattern"
+    command: "Invoke-AtomicTest T1059.001 -InputArgs @{encoded=$true; amsi_bypass=$true}"
+    expected_detection_rule: 100102
+    expected_max_latency_seconds: 60
+
+  - id: WZ-S004
+    technique: T1059.004
+    atomic: T1059.004
+    description: "Bash reverse shell pattern (Linux lab host)"
+    command: "Invoke-AtomicTest T1059.004 -InputArgs @{lhost='10.99.99.99'; lport=4444}"
+    expected_detection_rule: 100103
+    expected_max_latency_seconds: 60
+
+  - id: WZ-S005
+    technique: T1053.005
+    atomic: T1053.005
+    description: "Hidden scheduled task created"
+    command: "Invoke-AtomicTest T1053.005 -InputArgs @{taskname='HSb_test'; hidden=$true}"
+    expected_detection_rule: 100104
+    expected_max_latency_seconds: 60
+
+  - id: WZ-S006
+    technique: T1547.001
+    atomic: T1547.001
+    description: "Registry Run Key set outside SW distribution"
+    command: "Invoke-AtomicTest T1547.001 -InputArgs @{key='HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'}"
+    expected_detection_rule: 100105
+    expected_max_latency_seconds: 60
+
+  - id: WZ-S007
+    technique: T1068
+    atomic: T1068
+    description: "Kernel exploit signatures (read-only detection check)"
+    command: "Invoke-AtomicTest T1068 -InputArgs @{read_only=$true}"
+    expected_detection_rule: 100106
+    expected_max_latency_seconds: 60
+
+  - id: WZ-S008
+    technique: T1027
+    atomic: T1027-006
+    description: "High-entropy file content decoded (Base64)"
+    command: "Invoke-AtomicTest T1027-006 -InputArgs @{payload_entropy='high'}"
+    expected_detection_rule: 100107
+    expected_max_latency_seconds: 60
+
+  - id: WZ-S009
+    technique: T1562.001
+    atomic: T1562.001
+    description: "Defender AV state changed to disabled"
+    command: "Invoke-AtomicTest T1562.001 -InputArgs @{revert_after=120}"
+    expected_detection_rule: 100108
+    expected_max_latency_seconds: 60
+
+  - id: WZ-S010
+    technique: T1003.001
+    atomic: T1003.001
+    description: "LSASS accessed by non-Microsoft binary"
+    command: "Invoke-AtomicTest T1003.001 -InputArgs @{tool='procdump'}"
+    expected_detection_rule: 100109
+    expected_max_latency_seconds: 60
+
+  - id: WZ-S011
+    technique: T1110.003
+    atomic: T1110.003
+    description: "Password spraying — 50+ failed 4625 across many accounts in 5 min"
+    command: "Invoke-AtomicTest T1110.003 -InputArgs @{targets=50; window=300}"
+    expected_detection_rule: 100110
+    expected_max_latency_seconds: 300
+
+  - id: WZ-S012
+    technique: T1087.002
+    atomic: T1087.002
+    description: "Domain account queries from non-DC host"
+    command: "Invoke-AtomicTest T1087.002"
+    expected_detection_rule: 100111
+    expected_max_latency_seconds: 60
+
+  - id: WZ-S013
+    technique: T1021.002
+    atomic: T1021.002
+    description: "SMB write to ADMIN$ + new service (Caldera T1021 chain)"
+    command: "caldera-cli run --ability T1021.002 --target lab-host-01"
+    expected_detection_rule: 100112
+    expected_max_latency_seconds: 120
+
+  - id: WZ-S014
+    technique: T1005
+    atomic: T1005
+    description: "Mass file access in user profile by non-owner"
+    command: "Invoke-AtomicTest T1005 -InputArgs @{target_dir='C:\\Users\\victim\\Documents'; count=250}"
+    expected_detection_rule: 100113
+    expected_max_latency_seconds: 300
+
+  - id: WZ-S015
+    technique: T1041
+    atomic: T1041
+    description: "Large outbound to rare ASN (Zeek)"
+    command: "caldera-cli run --ability T1041 --target lab-host-01"
+    expected_detection_rule: 100114
+    expected_max_latency_seconds: 120
+
+  - id: WZ-S016
+    technique: T1486
+    atomic: T1486
+    description: "Rapid mass file rename + .enc extension"
+    command: "Invoke-AtomicTest T1486 -InputArgs @{target_dir='C:\\test\\staging'; count=60; ext='.enc'}"
+    expected_detection_rule: 100115
+    expected_max_latency_seconds: 120
+
+  - id: WZ-S017
+    technique: T1490
+    atomic: T1490
+    description: "vssadmin delete shadows / bcdedit"
+    command: "Invoke-AtomicTest T1490 -InputArgs @{restore_after=120}"
+    expected_detection_rule: 100116
+    expected_max_latency_seconds: 60
+
+  - id: WZ-S018
+    technique: T1071.001
+    atomic: T1071.001
+    description: "Beacon-like HTTP from non-browser process (Caldera)"
+    command: "caldera-cli run --ability T1071.001 --target lab-host-01"
+    expected_detection_rule: 100117
+    expected_max_latency_seconds: 300
+
+  - id: WZ-S019
+    technique: T1572
+    atomic: T1572
+    description: "DNS tunneling (long TXT queries, high entropy)"
+    command: "Invoke-AtomicTest T1572 -InputArgs @{query_type='TXT'; query_count=30; query_len=80}"
+    expected_detection_rule: 100118
+    expected_max_latency_seconds: 60
+
+  - id: WZ-S020
+    technique: T1567.002
+    atomic: T1567.002
+    description: "Large outbound HTTPS to S3 by non-IT process (Caldera)"
+    command: "caldera-cli run --ability T1567.002 --target lab-host-01"
+    expected_detection_rule: 100119
+    expected_max_latency_seconds: 120
+
+# Pass criteria:
+#   - Every detection fires within expected_max_latency_seconds
+#   - FP rate per rule < 15 % against the benign baseline captured in Week 2
+#   - MITRE coverage >= 60 % of the customer's top-20 techniques

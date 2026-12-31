@@ -1,0 +1,8 @@
+{"attributes":{"title":"wazuh-alerts-*","timeFieldName":"@timestamp"},"id":"wazuh-alerts-*","type":"index-pattern","version":1,"references":[]}
+{"attributes":{"title":"suricata-*","timeFieldName":"@timestamp"},"id":"suricata-*","type":"index-pattern","version":1,"references":[]}
+{"attributes":{"title":"zeek-*","timeFieldName":"@timestamp"},"id":"zeek-*","type":"index-pattern","version":1,"references":[]}
+{"attributes":{"title":"azure-ad-signin-*","timeFieldName":"@timestamp"},"id":"azure-ad-signin-*","type":"index-pattern","version":1,"references":[]}
+{"attributes":{"title":"aws-cloudtrail-*","timeFieldName":"@timestamp"},"id":"aws-cloudtrail-*","type":"index-pattern","version":1,"references":[]}
+{"attributes":{"title":"m365-defender-*","timeFieldName":"@timestamp"},"id":"m365-defender-*","type":"index-pattern","version":1,"references":[]}
+{"attributes":{"title":"thehive-cases-*","timeFieldName":"@timestamp"},"id":"thehive-cases-*","type":"index-pattern","version":1,"references":[]}
+{"attributes":{"title":"kpi-daily-*","timeFieldName":"date"},"id":"kpi-daily-*","type":"index-pattern","version":1,"references":[]}

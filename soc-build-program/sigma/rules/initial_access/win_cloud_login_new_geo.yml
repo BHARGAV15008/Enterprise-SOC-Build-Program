@@ -1,0 +1,47 @@
+title: Cloud account login from new geographic location
+id: 7e9c2a10-3b41-4d2e-9c1d-1f6e2c8b3a01
+status: stable
+description: |
+  Detects an Azure AD / Microsoft 365 sign-in from a geographic location that the
+  user has not authenticated from in the last 30 days. Initial access via valid
+  cloud credentials from a new geo is a strong signal of credential theft, token
+  replay, or a successful phishing-based ATO. Tuned to suppress MFA challenge
+  failures (which often precede a successful ATO).
+author: HSb Detection Engineering
+date: 2026-11-15
+references:
+  - https://attack.mitre.org/techniques/T1078/
+  - https://learn.microsoft.com/en-us/azure/active-directory/monitoring/reference-azure-monitor-sign-ins-log-schema
+tags:
+  - attack.initial_access
+  - attack.t1078
+  - attack.t1078.004
+logsource:
+  product: azure
+  service: signinlogs
+detection:
+  selection_signin:
+    operationName: Sign-in activity
+    resultType: 0
+  filter_mfa_only:
+    conditionalAccessStatus: success
+    authenticationRequirement: singleFactor
+  # NOTE: Sigma does not support `|notin` directly. The "new geo" check is
+  # implemented as a CI lookup table compare: the location is treated as new
+  # when it is NOT found in the historical_signin_locations_30d table. At
+  # conversion time, the detection engineer wires this via Wazuh's <regex>
+  # decoder against a lookup list. See detection_catalog.md §WZ-S001.
+  # Sigma treats a list value under a single field as OR semantics.
+  baseline_known_geo:
+    location:
+      - historical_signin_locations_30d
+  condition: selection_signin and not filter_mfa_only and not baseline_known_geo
+falsepositives:
+  - Legitimate business travel (allowlist via conditional access)
+  - New regional office coming online
+level: medium
+# --- (Wazuh mapping notes below) ---
+# Wazuh rule mapping: 100100 (WZ-S001)
+# Source log: Azure AD Sign-in Logs (via Event Hub -> Logstash -> Wazuh)
+# Severity: Medium
+# Response: Verify with user via out-of-band channel; conditional access challenge

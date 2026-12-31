@@ -1,0 +1,98 @@
+{
+  "name": "SOAR-W1: Auto-isolate compromised host",
+  "description": "Triggered by Wazuh rules 100109 (LSASS), 100112 (SMB admin$), 100115 (ransomware), 100116 (recovery inhibit). Isolates the host via Wazuh active-response, opens a TheHive case, pages on-call IR, and posts to the SOC Slack channel.",
+  "triggers": [
+    {
+      "type": "wazuh_alert",
+      "rule_ids": [100109, 100112, 100115, 100116],
+      "min_level": 12
+    }
+  ],
+  "workflow": [
+    {
+      "step": 1,
+      "name": "Extract alert context",
+      "action": "transform",
+      "input": "$trigger.alert",
+      "output": "alert_context",
+      "mapping": {
+        "agent_id": "$.agent.id",
+        "agent_name": "$.agent.name",
+        "rule_id": "$.rule.id",
+        "rule_description": "$.rule.description",
+        "mitre_tactic": "$.rule.mitre.tactic",
+        "mitre_technique": "$.rule.mitre.id",
+        "src_user": "$.data.srcuser",
+        "src_ip": "$.data.srcip",
+        "severity": "$.rule.level"
+      }
+    },
+    {
+      "step": 2,
+      "name": "Execute host-isolate active response",
+      "action": "http",
+      "method": "PUT",
+      "url": "https://wazuh-vip.internal:55000/active-response",
+      "headers": {"Authorization": "Bearer {{ wazuh_api_token }}"},
+      "body": {
+        "command": "host-isolate",
+        "arguments": ["{{ alert_context.agent_id }}"],
+        "custom": "ar-soc-isolate",
+        "alert": {"rule_id": "{{ alert_context.rule_id }}"}
+      },
+      "on_failure": "abort_with_pagerduty"
+    },
+    {
+      "step": 3,
+      "name": "Enrich via MISP intel",
+      "action": "http",
+      "method": "GET",
+      "url": "https://misp.internal/attributes/restSearch/json",
+      "headers": {"Authorization": "{{ misp_api_token }}"},
+      "params": {"value": "{{ alert_context.src_ip }}"},
+      "output": "misp_intel"
+    },
+    {
+      "step": 4,
+      "name": "Open TheHive case from template",
+      "action": "thehive_create_case",
+      "template": "thehive/case_templates/ransomware-template.json",
+      "title": "[SOC] {{ alert_context.rule_description }} on {{ alert_context.agent_name }}",
+      "severity": 3,
+      "tags": ["auto", "soar-w1", "mitre:{{ alert_context.mitre_technique }}"],
+      "description": "Auto-isolated host {{ alert_context.agent_name }} (agent_id={{ alert_context.agent_id }}) at {{ now() }} due to rule {{ alert_context.rule_id }}. MITRE={{ alert_context.mitre_tactic }} / {{ alert_context.mitre_technique }}. Source user={{ alert_context.src_user }}, source IP={{ alert_context.src_ip }}. MISP intel={{ misp_intel }}. Tier-1 to triage within 15 min SLA."
+    },
+    {
+      "step": 5,
+      "name": "Page on-call IR engineer via PagerDuty",
+      "action": "pagerduty",
+      "service_id": "{{ pagerduty_soc_ir_service_id }}",
+      "event_type": "trigger",
+      "incident_key": "{{ alert_context.agent_name }}-{{ alert_context.rule_id }}-{{ now() }}",
+      "description": "Auto-isolation triggered. TheHive case opened. Host isolated. Begin IR triage."
+    },
+    {
+      "step": 6,
+      "name": "Post to SOC Slack channel",
+      "action": "slack_post",
+      "channel": "#soc-alerts",
+      "text": "[CRITICAL] Host {{ alert_context.agent_name }} auto-isolated (rule={{ alert_context.rule_id }}). MITRE={{ alert_context.mitre_technique }}. TheHive case opened. PagerDuty triggered."
+    },
+    {
+      "step": 7,
+      "name": "Append to SOC weekly report dataset",
+      "action": "elasticsearch_index",
+      "index": "soar-actions-{{ date_format(now(), 'YYYY.MM.dd') }}",
+      "document": {
+        "@timestamp": "{{ now() }}",
+        "playbook": "auto-isolate-host",
+        "alert_context": "{{ alert_context }}",
+        "thehive_case_id": "{{ thehive_case_id }}",
+        "pagerduty_incident_key": "{{ pagerduty_incident_key }}",
+        "outcome": "host_isolated"
+      }
+    }
+  ],
+  "success_metric": "Mean time from alert-fire to host-isolated < 5 min",
+  "audit_log": "soar/auto-isolate-host-audit.log"
+}
