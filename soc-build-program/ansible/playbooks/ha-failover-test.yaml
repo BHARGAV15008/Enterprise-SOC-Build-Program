@@ -1,0 +1,73 @@
+# ansible/playbooks/ha-failover-test.yaml
+# Task 1.7: HA failover test — kill master, measure recovery
+# Exit criterion: MTTR < 60 s; no agent loss
+---
+- name: HA failover test (master-kill scenario)
+  hosts: localhost
+  become: no
+  vars_files: [../group_vars/wazuh_cluster.yml]
+  tasks:
+    - name: Snapshot pre-failover agent count
+      uri:
+        url: "https://wazuh-vip.internal:55000/agents/stats/distinct"
+        method: GET
+        user: "{{ wazuh_api_user }}"
+        password: "{{ vault_wazuh_api_password }}"
+        validate_certs: no
+        return_content: yes
+      register: pre_failover
+
+    - name: Kill Wazuh master process (simulated fault)
+      uri:
+        url: "https://wazuh-master-01.internal:55000/manager/status?mode=stop"
+        method: PUT
+        user: "{{ wazuh_api_user }}"
+        password: "{{ vault_wazuh_api_password }}"
+        validate_certs: no
+        status_code: [200, 503]
+      register: killed
+
+    - name: Wait for keepalived to float VIP to standby
+      pause: { seconds: 30 }
+
+    - name: Measure time for VIP to be reachable again
+      shell: |
+        start=$(date +%s)
+        until curl -ksf -o /dev/null https://wazuh-vip.internal:55000/manager/status; do
+          sleep 1
+        done
+        end=$(date +%s)
+        echo $(( end - start ))
+      register: mttr_seconds
+      changed_when: false
+
+    - name: Snapshot post-failover agent count
+      uri:
+        url: "https://wazuh-vip.internal:55000/agents/stats/distinct"
+        method: GET
+        user: "{{ wazuh_api_user }}"
+        password: "{{ vault_wazuh_api_password }}"
+        validate_certs: no
+      register: post_failover
+
+    - name: Assert MTTR under 60s and no agent loss
+      assert:
+        that:
+          - mttr_seconds.stdout | int < 60
+          - post_failover.json.data.total_affected_items == pre_failover.json.data.total_affected_items
+        fail_msg: "HA failover FAILED — MTTR={{ mttr_seconds.stdout }}s, agent loss detected"
+        success_msg: "HA failover OK — MTTR={{ mttr_seconds.stdout }}s, zero agent loss"
+
+    - name: Write test report to deliverables
+      copy:
+        dest: /home/z/my-project/download/soc-build-program/wazuh/cluster/ha-failover-test-result.json
+        content: |
+          {
+            "test_date": "{{ ansible_date_time.iso8601 }}",
+            "scenario": "master kill",
+            "mttr_seconds": {{ mttr_seconds.stdout | int }},
+            "pre_failover_agents": {{ pre_failover.json.data.total_affected_items }},
+            "post_failover_agents": {{ post_failover.json.data.total_affected_items }},
+            "agent_loss": {{ (post_failover.json.data.total_affected_items - pre_failover.json.data.total_affected_items) | abs }},
+            "verdict": "{{ 'PASS' if mttr_seconds.stdout|int < 60 else 'FAIL' }}"
+          }

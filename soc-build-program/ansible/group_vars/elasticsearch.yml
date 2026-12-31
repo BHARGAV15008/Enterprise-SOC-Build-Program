@@ -1,0 +1,23 @@
+# ansible/group_vars/elasticsearch.yml
+---
+elastic_version: "8.x"
+cluster_name: soc-elasticsearch-prod
+node_count: 3
+replicas: 1
+shards_per_index: 5
+hot_days: 7
+warm_days: 30
+cold_days: 90
+archive_days: 365
+kibana_sso_oidc:
+  enabled: true
+  client_id: "{{ vault_oidc_client_id }}"
+  client_secret: "{{ vault_oidc_client_secret }}"
+  issuer_url: "https://idp.customer.internal/auth/realms/customer"
+kibana_spaces:
+  - { name: soc-tier1,  color: '#1E9C77' }
+  - { name: soc-tier2,  color: '#54B399' }
+  - { name: soc-eng,     color: '#89B7C9' }
+  - { name: bu-finance,  color: '#E8586D' }
+  - { name: bu-hr,       color: '#F2A93B' }
+  - { name: executive,   color: '#3D3D3D' }

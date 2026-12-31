@@ -1,0 +1,21 @@
+# ansible/site.yaml — Week 1 entry point
+# Deploys the full Wazuh HA cluster + Elasticsearch + Kibana + load balancers.
+# Run:  ansible-playbook -i inventory/hosts.ini playbooks/site.yaml
+---
+- name: Deploy Wazuh master + standby with keepalived VIP
+  import_playbook: wazuh-master-cluster.yaml
+
+- name: Deploy 4 Wazuh worker nodes and join cluster
+  import_playbook: wazuh-workers.yaml
+
+- name: Deploy 3-node Elasticsearch cluster with Kibana
+  import_playbook: elasticsearch-cluster.yaml
+
+- name: Deploy HAProxy + keepalived load balancers
+  import_playbook: load-balancers.yaml
+
+- name: Mass-rollout Wazuh agents on Linux fleet
+  import_playbook: wazuh-agent-rollout.yaml
+
+- name: Run HA failover test (master-kill scenario)
+  import_playbook: ha-failover-test.yaml

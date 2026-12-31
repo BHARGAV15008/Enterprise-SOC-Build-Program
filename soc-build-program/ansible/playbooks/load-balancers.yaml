@@ -1,0 +1,37 @@
+# ansible/playbooks/load-balancers.yaml
+# Deploys 2 HAProxy + keepalived pairs: one for agent traffic (TCP 1514/1515),
+# one for analyst UI traffic (HTTPS 5601 / 443).
+---
+- name: Deploy HAProxy + keepalived load balancers
+  hosts: load_balancers
+  become: yes
+  vars:
+    lb_vip_agent: 10.10.20.50      # wazuh-vip.internal — agents enroll here
+    lb_vip_ui:   10.10.20.60      # kibana.internal    — analysts browse here
+  tasks:
+    - name: Install HAProxy + keepalived
+      yum: { name: [haproxy, keepalived], state: present }
+
+    - name: HAProxy config (L4 for agents, L7 for UI)
+      template:
+        src: haproxy.cfg.j2
+        dest: /etc/haproxy/haproxy.cfg
+        mode: '0644'
+      notify: restart haproxy
+
+    - name: keepalived config (VIP failover for agent + UI)
+      template:
+        src: keepalived.lb.conf.j2
+        dest: /etc/keepalived/keepalived.conf
+        mode: '0600'
+      notify: restart keepalived
+
+    - name: Enable services
+      service: { name: "{{ item }}", state: started, enabled: yes }
+      loop: [haproxy, keepalived]
+
+  handlers:
+    - name: restart haproxy
+      service: { name: haproxy, state: restarted }
+    - name: restart keepalived
+      service: { name: keepalived, state: restarted }

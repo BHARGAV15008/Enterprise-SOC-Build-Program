@@ -1,0 +1,68 @@
+# ansible/playbooks/wazuh-agent-rollout.yaml
+# Task 1.6: Mass-rollout Wazuh agents via Ansible to 200+ servers
+# Exit criterion: active agent count > 200 in dashboard
+---
+- name: Enroll Wazuh agent on Linux fleet
+  hosts: linux_servers
+  become: yes
+  vars:
+    wazuh_managers:
+      - address: wazuh-vip.internal
+        port: 1514
+        protocol: tcp
+        api_port: 55000
+        api_proto: https
+    wazuh_agent_group: "{{ env | default('prod') }}"
+    wazuh_authd_password: "{{ vault_wazuh_enrollment_secret }}"
+  roles:
+    - role: wazuh.wazuh-agent
+  tasks:
+    - name: Restart agent to apply config
+      ansible.builtin.service:
+        name: wazuh-agent
+        state: restarted
+
+    - name: Verify agent enrollment via API
+      uri:
+        url: "https://wazuh-vip.internal:55000/agents?name={{ inventory_hostname }}"
+        method: GET
+        user: "{{ wazuh_api_user }}"
+        password: "{{ vault_wazuh_api_password }}"
+        validate_certs: no
+        return_content: yes
+      register: _ag
+      until: _ag.json.data.total_affected_items | default(0) > 0
+      retries: 6
+      delay: 5
+
+- name: Enroll Wazuh agent on Windows fleet (via WinRM)
+  hosts: windows_servers
+  gather_facts: no
+  vars:
+    wazuh_managers:
+      - address: wazuh-vip.internal
+        port: 1514
+    wazuh_agent_group: "windows_{{ env | default('prod') }}"
+    wazuh_authd_password: "{{ vault_wazuh_enrollment_secret }}"
+  tasks:
+    - name: Download Wazuh agent MSI
+      win_get_url:
+        url: "https://packages.wazuh.com/4.x/windows/wazuh-agent-4.7.0-1.msi"
+        dest: "C:\\Windows\\Temp\\wazuh-agent.msi"
+
+    - name: Install agent MSI with enrollment secret
+      win_package:
+        path: "C:\\Windows\\Temp\\wazuh-agent.msi"
+        arguments: >-
+          /q WAZUH_MANAGER="wazuh-vip.internal"
+          WAZUH_REGISTRATION_PASSWORD="{{ vault_wazuh_enrollment_secret }}"
+          WAZUH_AGENT_GROUP="windows_{{ env | default('prod') }}"
+          WAZUH_PROTOCOL="tcp"
+      no_log: true
+
+    - name: Ensure Sysmon installed with SwiftOnSecurity config
+      win_chocolatey: { name: sysmon, state: present }
+      ignore_errors: yes
+
+    - name: Start Wazuh service
+      win_service: { name: WazuhSvc, state: started, start_mode: auto }

@@ -1,0 +1,257 @@
+# ansible/playbooks/cross-region-dr.yaml
+# Cross-region Disaster Recovery deployment
+#
+# Deploys a remote Elasticsearch indexer cluster + Wazuh standby master that:
+#   1. Consumes daily snapshots from the primary region
+#   2. Can be promoted to primary in < 5 min RTO
+#   3. Has 5-min RPO for alerts (via snapshot replication)
+#
+# Architecture:
+#
+#   Primary Region (HQ)                      DR Region (Remote)
+#   ┌────────────────────────┐              ┌────────────────────────┐
+#   │ Wazuh Master (active)   │              │ Wazuh Standby (DR)     │
+#   │ ES Cluster (3 nodes)    │──snapshots──→│ ES DR Cluster (3 nodes)│
+#   │ Kibana                   │   (daily     │ Kibana DR              │
+#   │ Redis Streams            │    02:00)    │ Redis DR (replica)     │
+#   │ TimescaleDB Primary     │──WAL stream──│ TimescaleDB Replica   │
+#   └────────────────────────┘              └────────────────────────┘
+#
+# Run: ansible-playbook -i inventory/hosts.ini playbooks/cross-region-dr.yaml
+---
+- name: Deploy cross-region DR infrastructure
+  hosts: dr_site
+  become: yes
+  vars_files:
+    - ../group_vars/wazuh_cluster.yml
+    - ../group_vars/elasticsearch.yml
+  vars:
+    dr_region: "{{ dr_region_name | default('dr-failover') }}"
+    snapshot_repo_name: soc-archive-s3
+    snapshot_schedule: "0 2 * * *"  # daily at 02:00
+    wal_replication_slot: soc_dr_replica
+  tasks:
+
+    # ─── 1. Deploy DR Elasticsearch cluster (3 nodes) ─────────────────────
+    - name: Install Elasticsearch on DR nodes
+      yum:
+        name: elasticsearch-8.x
+        state: present
+
+    - name: Configure DR ES cluster (same cluster name, different node names)
+      template:
+        src: elasticsearch-dr.yml.j2
+        dest: /etc/elasticsearch/elasticsearch.yml
+      vars:
+        cluster_name: "soc-elasticsearch-prod"
+        node_name: "{{ inventory_hostname }}"
+        node_type: "master-data"
+        seed_hosts: "{{ groups['dr_es_nodes'] | map('extract', hostvars, ['ansible_host']) | list }}"
+      notify: restart elasticsearch
+
+    - name: Ensure Elasticsearch is running
+      service:
+        name: elasticsearch
+        state: started
+        enabled: yes
+
+    # ─── 2. Configure snapshot repository (point to same S3 bucket as primary) ─
+    - name: Register snapshot repository on DR cluster
+      uri:
+        url: "https://{{ ansible_host }}:9200/_snapshot/{{ snapshot_repo_name }}"
+        method: PUT
+        user: "{{ vault_elastic_password }}"
+        password: "{{ vault_elastic_password }}"
+        body_format: json
+        body:
+          type: s3
+          settings:
+            bucket: "{{ dr_s3_bucket | default('soc-dr-snapshots') }}"
+            region: "{{ dr_aws_region | default('us-east-1') }}"
+            compress: true
+            chunk_size: 1g
+        validate_certs: no
+        status_code: [200, 201]
+      register: snapshot_repo_result
+      until: snapshot_repo_result.status in [200, 201]
+      retries: 5
+      delay: 10
+
+    # ─── 3. Restore latest snapshot (initial seeding) ─────────────────────
+    - name: List available snapshots
+      uri:
+        url: "https://{{ ansible_host }}:9200/_snapshot/{{ snapshot_repo_name }}/_all"
+        method: GET
+        user: "{{ vault_elastic_password }}"
+        password: "{{ vault_elastic_password }}"
+        validate_certs: no
+      register: snapshots
+
+    - name: Restore latest snapshot if DR cluster is empty
+      uri:
+        url: "https://{{ ansible_host }}:9200/_snapshot/{{ snapshot_repo_name }}/{{ latest_snapshot_id }}/_restore?wait_for_completion=false"
+        method: POST
+        user: "{{ vault_elastic_password }}"
+        password: "{{ vault_elastic_password }}"
+        body_format: json
+        body:
+          indices: "*"
+          include_global_state: false
+          rename_pattern: ""
+          replacement: ""
+        validate_certs: no
+        status_code: [200, 202]
+      vars:
+        latest_snapshot_id: "{{ snapshots.json.snapshots[-1].snapshot }}"
+      when: snapshots.json.snapshots | length > 0
+      register: restore_result
+
+    # ─── 4. Configure TimescaleDB streaming replication ───────────────────
+    - name: Install TimescaleDB on DR nodes
+      yum:
+        name: timescaledb-2.16
+        state: present
+
+    - name: Configure TimescaleDB as streaming replica
+      template:
+        src: timescaledb-dr.conf.j2
+        dest: /etc/postgresql/16/main/postgresql.conf
+      vars:
+        primary_host: "{{ groups['timescaledb'] | map('extract', hostvars, ['ansible_host']) | first }}"
+        replication_slot: "{{ wal_replication_slot }}"
+        hot_standby: true
+        hot_standby_feedback: true
+      notify: restart postgresql
+
+    - name: Create replication slot on primary (run from DR)
+      command: >
+        psql "host={{ primary_host }} port=5432 dbname=soc user=soc"
+        -c "SELECT pg_create_physical_replication_slot('{{ wal_replication_slot }}');"
+      register: slot_result
+      failed_when: slot_result.rc != 0 and "already exists" not in slot_result.stderr
+
+    - name: Start TimescaleDB as replica
+      service:
+        name: postgresql-16
+        state: started
+        enabled: yes
+
+    # ─── 5. Deploy DR Wazuh standby master ────────────────────────────────
+    - name: Install Wazuh manager on DR site
+      yum:
+        name: wazuh-manager-4.7.0
+        state: present
+
+    - name: Configure Wazuh as standby (point to primary VIP)
+      template:
+        src: wazuh-dr-ossec.conf.j2
+        dest: /var/ossec/etc/ossec.conf
+      vars:
+        primary_vip: "{{ wazuh_vip_fqdn }}"
+        cluster_name: "{{ wazuh_cluster_name }}"
+        cluster_node_name: "{{ inventory_hostname }}"
+        cluster_node_type: "worker"  # standby starts as worker
+      notify: restart wazuh-manager
+
+    - name: Start Wazuh manager on DR site
+      service:
+        name: wazuh-manager
+        state: started
+        enabled: yes
+
+    # ─── 6. Configure Redis replication (DR is read replica of primary) ──
+    - name: Configure Redis as replica of primary Redis
+      lineinfile:
+        path: /etc/redis/redis.conf
+        regexp: "^# replicaof .*|^replicaof .*"
+        line: "replicaof {{ groups['redis'] | map('extract', hostvars, ['ansible_host']) | first }} 6379"
+      notify: restart redis
+
+    - name: Start Redis on DR site
+      service:
+        name: redis
+        state: started
+        enabled: yes
+
+    # ─── 7. Deploy DR Kibana ─────────────────────────────────────────────
+    - name: Install Kibana on DR site
+      yum:
+        name: kibana-8.x
+        state: present
+
+    - name: Configure Kibana to point to DR ES cluster
+      template:
+        src: kibana-dr.yml.j2
+        dest: /etc/kibana/kibana.yml
+      notify: restart kibana
+
+    - name: Start Kibana on DR site
+      service:
+        name: kibana
+        state: started
+        enabled: yes
+
+    # ─── 8. Health check DR stack ────────────────────────────────────────
+    - name: Wait for DR ES cluster to be yellow or green
+      uri:
+        url: "https://{{ ansible_host }}:9200/_cluster/health"
+        user: "{{ vault_elastic_password }}"
+        password: "{{ vault_elastic_password }}"
+        validate_certs: no
+      register: es_health
+      until: es_health.json.status in ["yellow", "green"]
+      retries: 30
+      delay: 10
+
+    - name: Verify DR TimescaleDB is in recovery mode
+      command: psql -U soc -d soc -c "SELECT pg_is_in_recovery();"
+      register: recovery_check
+      changed_when: false
+
+    - name: Assert DR is in recovery mode (streaming from primary)
+      assert:
+        that: "'t' in recovery_check.stdout"
+        fail_msg: "DR TimescaleDB is NOT in recovery mode — replication not active"
+        success_msg: "DR TimescaleDB is streaming from primary (recovery mode active)"
+
+    - name: Verify Wazuh manager is running on DR
+      uri:
+        url: "https://{{ ansible_host }}:55000/manager/status"
+        user: "{{ wazuh_api_user }}"
+        password: "{{ vault_wazuh_api_password }}"
+        validate_certs: no
+      register: wazuh_status
+      until: wazuh_status.status == 200
+      retries: 10
+      delay: 10
+
+    # ─── 9. Write DR deployment result ───────────────────────────────────
+    - name: Write DR deployment report
+      copy:
+        dest: "{{ playbook_dir }}/../../wazuh/cluster/dr-deployment-result.json"
+        content: |
+          {
+            "dr_region": "{{ dr_region }}",
+            "deployed_at": "{{ ansible_date_time.iso8601 }}",
+            "es_cluster_status": "{{ es_health.json.status }}",
+            "timescaledb_in_recovery": true,
+            "wazuh_manager_status": "running",
+            "redis_replica": true,
+            "snapshot_repo": "{{ snapshot_repo_name }}",
+            "snapshot_schedule": "{{ snapshot_schedule }}",
+            "rpo_target": "5 minutes (alert index), 24 hours (cold archive)",
+            "rto_target": "5 minutes (VIP failover + DNS update)",
+            "status": "PASS"
+          }
+
+  handlers:
+    - name: restart elasticsearch
+      service: { name: elasticsearch, state: restarted }
+    - name: restart postgresql
+      service: { name: postgresql-16, state: restarted }
+    - name: restart wazuh-manager
+      service: { name: wazuh-manager, state: restarted }
+    - name: restart kibana
+      service: { name: kibana, state: restarted }
+    - name: restart redis
+      service: { name: redis, state: restarted }

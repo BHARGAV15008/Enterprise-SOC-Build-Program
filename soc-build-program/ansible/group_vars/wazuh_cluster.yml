@@ -1,0 +1,21 @@
+# ansible/group_vars/wazuh_cluster.yml
+# Non-secret cluster-wide parameters. Secrets come from Ansible Vault.
+---
+wazuh_version: "4.7"
+wazuh_cluster_name: wazuh-prod
+wazuh_vip_fqdn: wazuh-vip.internal
+wazuh_vip: 10.10.20.50
+wazuh_api_user: wazuh-api
+wazuh_api_port: 55000
+wazuh_agent_port: 1514
+wazuh_agent_enrollment_port: 1515
+wazuh_cluster_port: 1516
+agent_groups:
+  - windows_prod
+  - windows_dmz
+  - linux_prod
+  - linux_dmz
+  - dmz_servers
+# Worker sizing rule: 1 worker per 2,500 endpoints.
+# 10,000 endpoints -> 4 workers + master + standby = 6 nodes (cluster green).
+worker_to_endpoint_ratio: 2500

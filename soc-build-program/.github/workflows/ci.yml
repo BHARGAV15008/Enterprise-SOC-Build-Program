@@ -1,0 +1,182 @@
+# .github/workflows/ci.yml
+# GitHub Actions CI/CD pipeline for the SOC build program.
+#
+# Triggers on every push and PR to main. Runs:
+#   1. Python utility unit tests (pytest)
+#   2. Sigma rule validation (sigma-cli check)
+#   3. Sigma → Lucene conversion (proxy for Wazuh backend)
+#   4. MITRE coverage calculator (must PASS >= 60% target)
+#   5. YAML syntax (Ansible playbooks + Atomic plan)
+#   6. JSON validation (risk register, SOAR, MISP, ES, Kibana)
+#   7. NDJSON validation (Kibana dashboards line-by-line)
+#   8. BOM xlsx structure check
+#   9. Shell script syntax check
+#  10. Docx + PDF existence check
+name: SOC Build Program — CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate:
+    name: Validate All Artifacts
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: |
+          pip install --quiet \
+            pyyaml openpyxl requests elasticsearch pytest sigma-cli==3.1.0
+          sigma --version
+
+      - name: Sigma rule validation (sigma check)
+        run: |
+          set -e
+          PASS=0; WARN=0; FAIL=0
+          for f in sigma/rules/**/*.yml; do
+            out=$(sigma check "$f" 2>&1)
+            if echo "$out" | grep -q "Check failure"; then
+              # Allow failure only for condition errors (deprecated pipe syntax)
+              if echo "$out" | grep -qE "Found 0 errors, [1-9]+ condition errors"; then
+                WARN=$((WARN+1))
+                echo "WARN: $f (deprecated condition syntax)"
+              else
+                FAIL=$((FAIL+1))
+                echo "FAIL: $f"
+                echo "$out" | head -5
+              fi
+            elif echo "$out" | grep -qE "Found 0 errors, 0 condition errors and 0 issues"; then
+              PASS=$((PASS+1))
+            else
+              WARN=$((WARN+1))
+            fi
+          done
+          echo "Sigma summary: PASS=$PASS WARN=$WARN FAIL=$FAIL"
+          if [ "$FAIL" -gt 0 ]; then exit 1; fi
+
+      - name: Sigma → Lucene conversion (Wazuh proxy)
+        run: |
+          python3 scripts/python/sigma-to-wazuh-convert.py \
+            --sigma-dir sigma/rules/ \
+            --pipeline sigma/pipelines/wazuh-backend.yml \
+            --output wazuh/rules/generated_rules.xml
+          test -s wazuh/rules/generated_rules.xml
+
+      - name: MITRE coverage calculator
+        run: |
+          cat > sigma/techniques-top20.json <<'EOF'
+          ["T1078.004","T1190","T1059.001","T1059.004","T1053.005","T1547.001",
+           "T1068","T1027","T1562.001","T1003.001","T1110.003","T1087.002",
+           "T1021.002","T1005","T1041","T1486","T1490","T1071.001","T1572","T1567.002"]
+          EOF
+          python3 scripts/python/mitre-coverage-calculator.py \
+            --sigma-dir sigma/rules/ \
+            --top20-customer sigma/techniques-top20.json \
+            --output sigma/coverage-report.json
+          verdict=$(jq -r .verdict sigma/coverage-report.json)
+          coverage=$(jq -r .coverage_pct sigma/coverage-report.json)
+          echo "MITRE coverage: $coverage% (verdict=$verdict)"
+          test "$verdict" = "PASS"
+
+      - name: YAML syntax validation
+        run: |
+          python3 -c "
+          import yaml, sys
+          from pathlib import Path
+          fail = 0
+          for p in list(Path('ansible').rglob('*.yml')) + list(Path('ansible').rglob('*.yaml')) + list(Path('emulation').rglob('*.yaml')):
+              try:
+                  list(yaml.safe_load_all(p.open()))
+                  print(f'  OK  {p}')
+              except Exception as e:
+                  print(f'  FAIL {p}: {e}')
+                  fail += 1
+          sys.exit(fail)
+          "
+
+      - name: JSON validation
+        run: |
+          python3 -c "
+          import json, sys
+          from pathlib import Path
+          fail = 0
+          for p in list(Path('risk_register').rglob('*.json')) + list(Path('soar').rglob('*.json')) + list(Path('threat_intel').rglob('*.json')) + list(Path('elasticsearch').rglob('*.json')) + list(Path('sigma').rglob('*.json')):
+              try:
+                  json.loads(p.read_text())
+                  print(f'  OK  {p}')
+              except Exception as e:
+                  print(f'  FAIL {p}: {e}')
+                  fail += 1
+          sys.exit(fail)
+          "
+
+      - name: NDJSON validation (Kibana)
+        run: |
+          python3 -c "
+          import json, sys
+          from pathlib import Path
+          fail = 0
+          for p in list(Path('kibana').rglob('*.ndjson')):
+              for ln, line in enumerate(p.read_text().splitlines(), 1):
+                  if not line.strip(): continue
+                  try: json.loads(line)
+                  except Exception as e:
+                      print(f'  FAIL {p}:{ln}: {e}')
+                      fail += 1
+          sys.exit(fail)
+          "
+
+      - name: BOM xlsx structure check
+        run: |
+          python3 -c "
+          from openpyxl import load_workbook
+          wb = load_workbook('bom/BOM-10000-endpoints.xlsx')
+          expected = ['1. Sizing by Endpoint Count','2. BOM — 10,000 Endpoints',
+                      '3. Tooling Stack','4. KPI Targets Year-1',
+                      '5. Severity SLAs','6. Staffing — 10k endpoints']
+          for s in expected:
+              assert s in wb.sheetnames, f'Missing sheet: {s}'
+          print('  BOM OK — all 6 sheets present')
+          "
+
+      - name: Shell script syntax check
+        run: |
+          for f in scripts/shell/*.sh threat_intel/misp/feed-sync.sh; do
+            bash -n "$f" && echo "  OK  $f"
+          done
+
+      - name: Run unit tests
+        run: |
+          python3 -m pytest tests/unit/ -v --tb=short
+
+      - name: Verify docs exist
+        run: |
+          for f in docs/Executive_Summary.docx docs/Technical_Implementation_Guide.docx docs/CMM_Evidence_Pack.docx; do
+            test -f "$f" || { echo "MISSING: $f"; exit 1; }
+            echo "  OK  $f"
+          done
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mitre-coverage-report
+          path: sigma/coverage-report.json
+
+      - name: Upload generated Wazuh rules
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: generated-wazuh-rules
+          path: wazuh/rules/generated_rules.xml

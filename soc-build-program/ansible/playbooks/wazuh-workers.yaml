@@ -1,0 +1,56 @@
+# ansible/playbooks/wazuh-workers.yaml
+# Task 1.2: 4 Wazuh worker nodes (1 per 2,500 endpoints, sized for 10k)
+# Exit criterion: cluster >= 6 nodes; agent distribution balanced
+---
+- name: Provision Wazuh worker nodes and join the cluster
+  hosts: wazuh_workers
+  become: yes
+  vars_files:
+    - ../group_vars/wazuh_cluster.yml
+  roles:
+    - role: wazuh.wazuh-manager
+  tasks:
+    - name: Install mTLS root CA on worker
+      copy:
+        src: ../certs/root-ca.crt
+        dest: /var/ossec/etc/root-ca.crt
+        owner: wazuh
+        group: wazuh
+        mode: '0640'
+      no_log: true
+
+    - name: Configure worker cluster block
+      blockinfile:
+        path: /var/ossec/etc/ossec.conf
+        marker: "<!-- {mark} ANSIBLE WORKER BLOCK -->"
+        block: |
+          <cluster>
+            <name>wazuh-prod</name>
+            <node_name>{{ inventory_hostname }}</node_name>
+            <node_type>worker</node_type>
+            <key>{{ vault_cluster_key }}</key>
+            <port>1516</port>
+            <bind_addr>0.0.0.0</bind_addr>
+            <nodes>
+              <node>wazuh-vip.internal</node>
+            </nodes>
+            <hidden>no</hidden>
+            <disabled>no</disabled>
+          </cluster>
+      notify: restart wazuh-manager
+
+    - name: Wait for worker to join the cluster
+      uri:
+        url: "https://wazuh-vip.internal:55000/cluster/{{ inventory_hostname }}/healthcheck"
+        method: GET
+        user: "{{ wazuh_api_user }}"
+        password: "{{ vault_wazuh_api_password }}"
+        validate_certs: no
+        return_content: yes
+      register: _h
+      until: _h.status == 200
+      retries: 12
+      delay: 5
+  handlers:
+    - name: restart wazuh-manager
+      service: { name: wazuh-manager, state: restarted }

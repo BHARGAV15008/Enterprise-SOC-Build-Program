@@ -1,0 +1,95 @@
+# ansible/playbooks/elasticsearch-cluster.yaml
+# Task 1.3: 3-node Elasticsearch 8.x cluster with Kibana, replica=1, health=green
+---
+- name: Deploy Elasticsearch 8.x cluster (3 nodes)
+  hosts: elasticsearch_nodes
+  become: yes
+  vars_files:
+    - ../group_vars/elasticsearch.yml
+  tasks:
+    - name: Add Elastic 8.x RPM repo
+      copy:
+        dest: /etc/yum.repos.d/elastic-8.x.repo
+        content: |
+          [elasticsearch-8.x]
+          name=Elasticsearch repository for 8.x packages
+          baseurl=https://artifacts.elastic.co/packages/8.x/yum
+          gpgcheck=1
+          gpgkey=https://artifacts.elastic.co/GPG-KEY-elasticsearch
+          enabled=1
+          autorefresh=1
+          type=rpm-md
+
+    - name: Install Elasticsearch + Kibana packages
+      yum:
+        name: [elasticsearch, kibana]
+        state: present
+
+    - name: Drop elasticsearch.yml with cluster topology
+      template:
+        src: elasticsearch.yml.j2
+        dest: /etc/elasticsearch/elasticsearch.yml
+        mode: '0660'
+        owner: elasticsearch
+        group: elasticsearch
+      notify: restart elasticsearch
+
+    - name: Set heap size to 50% of RAM (max 31g)
+      lineinfile:
+        path: /etc/elasticsearch/jvm.options.d/heap.options
+        create: yes
+        regexp: "{{ item.re }}"
+        line: "{{ item.line }}"
+      loop:
+        - { re: '^-Xms', line: '-Xms{{ (ansible_memtotal_mb // 2 // 1024) if (ansible_memtotal_mb // 2 // 1024) < 31 else 31 }}g' }
+        - { re: '^-Xmx', line: '-Xmx{{ (ansible_memtotal_mb // 2 // 1024) if (ansible_memtotal_mb // 2 // 1024) < 31 else 31 }}g' }
+
+    - name: Enable + start Elasticsearch
+      service: { name: elasticsearch, state: started, enabled: yes }
+
+    - name: Wait for cluster green
+      uri:
+        url: "https://{{ ansible_host }}:9200/_cluster/health"
+        url_username: elastic
+        url_password: "{{ vault_elastic_password }}"
+        validate_certs: no
+        return_content: yes
+      register: _h
+      until: _h.json.status == 'green'
+      retries: 30
+      delay: 5
+
+  handlers:
+    - name: restart elasticsearch
+      service: { name: elasticsearch, state: restarted }
+
+- name: Deploy Kibana behind nginx (SSO via OIDC)
+  hosts: kibana_nodes
+  become: yes
+  vars_files: [../group_vars/elasticsearch.yml]
+  tasks:
+    - name: Drop kibana.yml
+      template:
+        src: kibana.yml.j2
+        dest: /etc/kibana/kibana.yml
+        mode: '0660'
+        owner: kibana
+        group: kibana
+      notify: restart kibana
+
+    - name: Install nginx
+      yum: { name: nginx, state: present }
+
+    - name: Drop nginx vhost with OIDC + Spaces base path
+      template: { src: kibana-nginx.conf.j2, dest: /etc/nginx/conf.d/kibana.conf }
+      notify: restart nginx
+
+    - name: Enable + start Kibana + nginx
+      service: { name: "{{ item }}", state: started, enabled: yes }
+      loop: [kibana, nginx]
+
+  handlers:
+    - name: restart kibana
+      service: { name: kibana, state: restarted }
+    - name: restart nginx
+      service: { name: nginx, state: restarted }

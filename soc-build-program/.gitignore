@@ -1,0 +1,29 @@
+# Python ignores (root of repo)
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Generated runtime artifacts
+wazuh/rules/generated_rules.xml
+wazuh/rules/generated_rules_lucene.txt
+sigma/coverage-report.json
+sigma/techniques-top20.json
+VALIDATION_REPORT.md
+E2E_TEST_REPORT.md
+
+# Docx + PDF generated outputs (kept under docs/ but ignored at repo root for cleanliness)
+*.pdf.tmp
+
+# Next.js dashboard (separate project)
+soc-web-dashboard/node_modules/
+soc-web-dashboard/.next/
+soc-web-dashboard/out/
+soc-web-dashboard/build/
+
+# Docker runtime
+docker/data/

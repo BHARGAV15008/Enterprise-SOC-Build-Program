@@ -1,0 +1,411 @@
+# docker/docker-compose.yml
+# End-to-end local SOC stack — Wazuh + Elasticsearch + Kibana + MISP + TheHive + Shuffle
+#
+# Brings up a single-node version of every SOC component so the entire pipeline
+# (alert → detection → SOAR → KPI) can be tested locally before deploying to
+# production via Ansible.
+#
+# Usage:
+#   make up               # start the stack (or: docker compose up -d)
+#   make down             # stop and remove containers
+#   make logs             # tail all logs
+#   make e2e              # run end-to-end integration test against the stack
+#
+# Resource requirements: 16 GB RAM, 4 vCPU. Stack exposes:
+#   - Wazuh indexer API:  https://localhost:9200  (elastic / ElasticSearchPW)
+#   - Wazuh manager API:  https://localhost:55000 (wazuh / wazuhpw)
+#   - Wazuh dashboard:    https://localhost:5601
+#   - Kibana:              http://localhost:5602
+#   - MISP:                https://localhost:8443
+#   - TheHive:             http://localhost:9000
+#   - Shuffle:             http://localhost:3001
+
+name: soc-e2e
+
+services:
+
+  # ─── Wazuh indexer (Elasticsearch) ─────────────────────────────────────
+  wazuh-indexer:
+    image: wazuh/wazuh-indexer:4.7.0
+    hostname: wazuh-indexer
+    ports:
+      - "9200:9200"
+    environment:
+      - OPENDISCOVERY=true
+      - cluster.name=wazuh-cluster
+      - node.name=wazuh-indexer
+      - discovery.type=single-node
+      - bootstrap.memory_lock=true
+      - "OPENSEARCH_JAVA_OPTS=-Xms2g -Xmx2g"
+      - ADMIN_PASSWORD=SecretE2eIndexer!
+    ulimits:
+      memlock: { soft: -1, hard: -1 }
+      nofile: { soft: 65536, hard: 65536 }
+    volumes:
+      - wazuh-indexer-data:/var/lib/wazuh-indexer
+      - ../elasticsearch/ilm/soc-tier-policy.json:/etc/wazuh-indexer/ilm/soc-tier-policy.json:ro
+      - ../elasticsearch/templates/wazuh-logs.json:/etc/wazuh-indexer/templates/wazuh-logs.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -ksf -u admin:SecretE2eIndexer! https://localhost:9200/_cluster/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+    networks: [soc-net]
+
+  # ─── Wazuh manager (single-node cluster) ────────────────────────────────
+  wazuh-manager:
+    image: wazuh/wazuh-manager:4.7.0
+    hostname: wazuh-manager
+    ports:
+      - "1514:1514/udp"     # agent events (syslog UDP)
+      - "1514:1514/tcp"     # agent events (TCP)
+      - "1515:1515/tcp"     # agent enrollment
+      - "55000:55000/tcp"   # manager REST API
+    environment:
+      - INDEXER_URL=https://wazuh-indexer:9200
+      - INDEXER_USERNAME=admin
+      - INDEXER_PASSWORD=SecretE2eIndexer!
+      - FILEBEAT_SSL_VERIFICATION_MODE=none
+    volumes:
+      - wazuh-manager-data:/var/ossec/data
+      - ../wazuh/cluster/ossec-master.conf:/wazuh-config-mount/etc/ossec.conf:ro
+      - ../wazuh/decoders/local_decoder.xml:/wazuh-config-mount/etc/decoders/local_decoder.xml:ro
+      - ../wazuh/rules/local_rules.xml:/wazuh-config-mount/etc/rules/local_rules.xml:ro
+      - ./wazuh-init/01-load-ilm-and-templates.sh:/wazuh-init/01-load-ilm-and-templates.sh:ro
+    depends_on:
+      wazuh-indexer: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "curl -ksf -u wazuh:wazuh https://localhost:55000/manager/status || exit 1"]
+      interval: 20s
+      timeout: 10s
+      retries: 30
+    networks: [soc-net]
+
+  # ─── Wazuh dashboard (Kibana for Wazuh alerts) ─────────────────────────
+  wazuh-dashboard:
+    image: wazuh/wazuh-dashboard:4.7.0
+    hostname: wazuh-dashboard
+    ports:
+      - "5601:5601"
+    environment:
+      - INDEXER_URL=https://wazuh-indexer:9200
+      - WAZUH_API_URL=https://wazuh-manager:55000
+      - DASHBOARD_USERNAME=kibanaserver
+      - DASHBOARD_PASSWORD=kibanaserver
+      - API_USERNAME=wazuh
+      - API_PASSWORD=wazuh
+    depends_on:
+      wazuh-indexer: { condition: service_healthy }
+      wazuh-manager: { condition: service_healthy }
+    networks: [soc-net]
+
+  # ─── MISP (threat intel platform) ──────────────────────────────────────
+  misp:
+    image: coolacid/misp:latest
+    hostname: misp
+    ports:
+      - "8443:443"     # MISP UI (HTTPS, self-signed)
+      - "50000:50000"  # MISP ZeroMQ
+    environment:
+      - MYSQL_HOST=misp-db
+      - MYSQL_USER=misp
+      - MYSQL_PASSWORD=mispdbpass
+      - MYSQL_DATABASE=misp
+      - MISP_ADMIN_EMAIL=admin@customer.internal
+      - MISP_ADMIN_PASS=adminadmin
+      - MISP_BASEURL=https://localhost:8443
+    volumes:
+      - misp-data:/var/www/MISP/data
+      - ../threat_intel/misp/scoring-config.json:/etc/misp/scoring-config.json:ro
+    depends_on:
+      - misp-db
+    networks: [soc-net]
+
+  misp-db:
+    image: mysql:8.0
+    environment:
+      - MYSQL_ROOT_PASSWORD=rootpass
+      - MYSQL_DATABASE=misp
+      - MYSQL_USER=misp
+      - MYSQL_PASSWORD=mispdbpass
+    volumes:
+      - misp-db-data:/var/lib/mysql
+    networks: [soc-net]
+
+  # ─── TheHive (case management) ─────────────────────────────────────────
+  thehive:
+    image: strangebee/thehive:5.4.5
+    hostname: thehive
+    ports:
+      - "9000:9000"
+    environment:
+      - TH_HTTP_PORT=9000
+      - TH_SECRET=changeme-secret-for-e2e-only
+      - TH_DB_URL=jdbc:postgresql://thehive-db/thehive
+      - TH_DB_USER=thehive
+      - TH_DB_PASSWORD=thehivedbpass
+      - TH_ES_HOSTS=http://thehive-es:9200
+    volumes:
+      - thehive-data:/data
+      - ../soar/thehive/case_templates:/opt/thehive/templates:ro
+    depends_on:
+      - thehive-db
+      - thehive-es
+    networks: [soc-net]
+
+  thehive-db:
+    image: postgres:15
+    environment:
+      - POSTGRES_DB=thehive
+      - POSTGRES_USER=thehive
+      - POSTGRES_PASSWORD=thehivedbpass
+    volumes:
+      - thehive-db-data:/var/lib/postgresql/data
+    networks: [soc-net]
+
+  thehive-es:
+    image: docker.elastic.co/elasticsearch/elasticsearch:7.17.18
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - "ES_JAVA_OPTS=-Xms1g -Xmx1g"
+    volumes:
+      - thehive-es-data:/usr/share/elasticsearch/data
+    networks: [soc-net]
+
+  # ─── Shuffle SOAR ───────────────────────────────────────────────────────
+  shuffle:
+    image: frikky/shuffle:shuffle
+    hostname: shuffle
+    ports:
+      - "3001:3001"   # Shuffle UI
+    volumes:
+      - shuffle-data:/shuffler
+      - ../soar/shuffle:/opt/shuffle/workflows:ro
+    environment:
+      - SHUFFLE_DEFAULT_USERNAME=admin@customer.internal
+      - SHUFFLE_DEFAULT_PASSWORD=shuffle-admin
+      - WAZUH_API_URL=https://wazuh-manager:55000
+      - WAZUH_API_USER=wazuh
+      - WAZUH_API_PASSWORD=wazuh
+    depends_on:
+      wazuh-manager: { condition: service_healthy }
+    networks: [soc-net]
+
+  # ─── Mock log shipper (test-only) ──────────────────────────────────────
+  # Fires synthetic Wazuh-format alerts into the indexer for end-to-end
+  # integration testing. Controlled by scripts/python/mock-alert-generator.py.
+  mock-shipper:
+    image: python:3.12-slim
+    hostname: mock-shipper
+    depends_on:
+      wazuh-indexer: { condition: service_healthy }
+    volumes:
+      - ../scripts/python/mock-alert-generator.py:/app/mock-alert-generator.py:ro
+      - ../tests/fixtures:/app/fixtures:ro
+    working_dir: /app
+    command: >
+      bash -c "pip install --quiet requests elasticsearch &&
+               python3 mock-alert-generator.py --indexer wazuh-indexer --interval 30 --count 50"
+    networks: [soc-net]
+
+  # ─── Phase 1: Ingestion pipeline services (NEW) ──────────────────────────
+  # All new services run alongside the existing SOC stack. Existing services
+  # (Wazuh, ES, Kibana, MISP, TheHive, Shuffle) remain unchanged.
+
+  # Redis — message queue + cache for the ingestion pipeline
+  redis:
+    image: redis:7-alpine
+    hostname: redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    command: redis-server --maxmemory 512mb --maxmemory-policy allkeys-lru --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [soc-net]
+
+  # ─── Kafka — high-throughput message queue (>100k msg/sec) ───────────────
+  # Used when QUEUE_BACKEND=kafka (replaces Redis Streams at scale)
+  # Enabled via environment: export QUEUE_BACKEND=kafka
+  kafka:
+    image: confluentinc/cp-kafka:7.6.0
+    hostname: kafka
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: "broker,controller"
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka:9093"
+      KAFKA_LISTENERS: "PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093"
+      KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://kafka:9092"
+      KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_LOG_RETENTION_HOURS: 168  # 7 days
+      KAFKA_COMPRESSION_TYPE: "snappy"
+      CLUSTER_ID: "soc-kafka-cluster-v1"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+    networks: [soc-net]
+
+  # TimescaleDB — time-series database for network metrics + flows
+  timescaledb:
+    image: timescale/timescaledb:2.16.1-pg16
+    hostname: timescaledb
+    ports:
+      - "5432:5432"
+    environment:
+      - POSTGRES_DB=soc
+      - POSTGRES_USER=soc
+      - POSTGRES_PASSWORD=soc-dev-password
+      - TS_TUNE_MEMORY=2GB
+      - TS_TUNE_NUM_CPUS=4
+    volumes:
+      - timescaledb-data:/var/lib/postgresql/data
+      - ../ingestion/storage/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U soc -d soc"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [soc-net]
+
+  # Ingestion gateway — FastAPI app (token auth + rate limit + circuit breaker)
+  ingestion-gateway:
+    build:
+      context: ..
+      dockerfile: docker/ingestion.Dockerfile
+    hostname: ingestion-gateway
+    ports:
+      - "8080:8080"
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - TIMESCALE_DSN=postgresql://soc:soc-dev-password@timescaledb:5432/soc
+      - SIGNING_KEY=soc-internal-signing-key-rotate-weekly-via-ansible-vault
+      - ENROLLMENT_TOKENS=HSb-enrollment-token-v1
+    depends_on:
+      redis: { condition: service_healthy }
+      timescaledb: { condition: service_healthy }
+    command: uvicorn ingestion.gateway.main:app --host 0.0.0.0 --port 8080
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8080/v1/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks: [soc-net]
+
+  # Poller worker — consumes metrics_pending stream, writes to TimescaleDB
+  poller-worker:
+    build:
+      context: ..
+      dockerfile: docker/ingestion.Dockerfile
+    hostname: poller-worker
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - TIMESCALE_DSN=postgresql://soc:soc-dev-password@timescaledb:5432/soc
+      - WORKER_ID=poller-1
+    depends_on:
+      redis: { condition: service_healthy }
+      timescaledb: { condition: service_healthy }
+      ingestion-gateway: { condition: service_healthy }
+    command: python3 -m ingestion.workers.poller_worker
+    networks: [soc-net]
+
+  # Flow worker — consumes flows_pending stream, writes to TimescaleDB
+  flow-worker:
+    build:
+      context: ..
+      dockerfile: docker/ingestion.Dockerfile
+    hostname: flow-worker
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - TIMESCALE_DSN=postgresql://soc:soc-dev-password@timescaledb:5432/soc
+      - WORKER_ID=flow-1
+    depends_on:
+      redis: { condition: service_healthy }
+      timescaledb: { condition: service_healthy }
+    command: python3 -m ingestion.workers.flow_worker
+    networks: [soc-net]
+
+  # Rollup worker — monitors + triggers TimescaleDB CAGG refresh
+  rollup-worker:
+    build:
+      context: ..
+      dockerfile: docker/ingestion.Dockerfile
+    hostname: rollup-worker
+    environment:
+      - TIMESCALE_DSN=postgresql://soc:soc-dev-password@timescaledb:5432/soc
+    depends_on:
+      timescaledb: { condition: service_healthy }
+    command: python3 -m ingestion.workers.rollup_worker
+    networks: [soc-net]
+
+  # Mock probe — simulates a remote collector pushing telemetry
+  # (For testing only; real probes run on remote customer sites)
+  mock-probe:
+    build:
+      context: ..
+      dockerfile: docker/ingestion.Dockerfile
+    hostname: mock-probe
+    environment:
+      - GATEWAY_URL=http://ingestion-gateway:8080
+      - PROBE_ID=probe-mock-hq
+      - SITE_ID=hq-datacenter
+      - ENROLLMENT_TOKEN=HSb-enrollment-token-v1
+    depends_on:
+      ingestion-gateway: { condition: service_healthy }
+    command: python3 -m ingestion.collectors.probe
+    networks: [soc-net]
+
+  # ─── Phase 2: Topology discovery worker (NEW) ─────────────────────────────
+  # Runs the discovery cycle every 5 minutes. In mock mode by default
+  # (no real network devices); set MOCK_MODE=false in production with real subnets.
+  discovery-worker:
+    build:
+      context: ..
+      dockerfile: docker/ingestion.Dockerfile
+    hostname: discovery-worker
+    environment:
+      - TIMESCALE_DSN=postgresql://soc:soc-dev-password@timescaledb:5432/soc
+      - DISCOVERY_SUBNETS=10.20.10.0/24,10.30.40.0/24
+      - SITE_ID=hq-datacenter
+      - SNMP_COMMUNITY=public
+      - POLL_INTERVAL_S=300
+      - MOCK_MODE=true              # set to 'false' in production with real SNMP devices
+    depends_on:
+      timescaledb: { condition: service_healthy }
+      ingestion-gateway: { condition: service_healthy }
+    command: python3 -m discovery.workers.topology_worker
+    networks: [soc-net]
+
+volumes:
+  wazuh-indexer-data:
+  wazuh-manager-data:
+  misp-data:
+  misp-db-data:
+  thehive-data:
+  thehive-db-data:
+  thehive-es-data:
+  shuffle-data:
+  # Phase 1 new volumes
+  redis-data:
+  timescaledb-data:
+  # Phase 6A new volume
+  kafka-data:
+
+networks:
+  soc-net:
+    driver: bridge

@@ -1,0 +1,78 @@
+# ansible/playbooks/wazuh-master-cluster.yaml
+# Task 1.1 + 1.4: Wazuh master + standby, mTLS, keepalived VIP
+# Exit criterion: VIP failover < 60s; cluster status green
+---
+- name: Provision Wazuh master + standby nodes
+  hosts: wazuh_master:wazuh_standby
+  become: yes
+  vars_files:
+    - ../group_vars/wazuh_cluster.yml
+  roles:
+    - role: wazuh.wazuh-manager
+  tasks:
+    - name: Install keepalived
+      package:
+        name: keepalived
+        state: present
+
+    - name: Drop keepalived configuration
+      template:
+        src: keepalived.conf.j2
+        dest: /etc/keepalived/keepalived.conf
+        mode: '0600'
+      notify: restart keepalived
+
+    - name: Ensure keepalived is enabled and running
+      service:
+        name: keepalived
+        state: started
+        enabled: yes
+
+    - name: Install mTLS certificates from internal CA
+      copy:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        owner: wazuh
+        group: wazuh
+        mode: "{{ item.mode }}"
+      loop:
+        - { src: ../certs/wazuh-master.crt, dest: /var/ossec/etc/sslmanager.cert, mode: '0640' }
+        - { src: ../certs/wazuh-master.key, dest: /var/ossec/etc/sslmanager.key,  mode: '0600' }
+        - { src: ../certs/root-ca.crt,      dest: /var/ossec/etc/root-ca.crt,     mode: '0640' }
+      no_log: true
+
+    - name: Configure cluster mode (master / worker)
+      blockinfile:
+        path: /var/ossec/etc/ossec.conf
+        marker: "<!-- {mark} ANSIBLE CLUSTER BLOCK -->"
+        block: |
+          <cluster>
+            <name>wazuh-prod</name>
+            <node_name>{{ inventory_hostname }}</node_name>
+            <node_type>{{ 'master' if 'master' in inventory_hostname else 'worker' }}</node_type>
+            <key>{{ vault_cluster_key }}</key>
+            <port>1516</port>
+            <bind_addr>0.0.0.0</bind_addr>
+            <nodes>
+              <node>wazuh-vip.internal</node>
+            </nodes>
+            <hidden>no</hidden>
+            <disabled>no</disabled>
+          </cluster>
+
+    - name: Rotate weekly Authorization Secret
+      copy:
+        content: "{{ vault_wazuh_enrollment_secret }}"
+        dest: /var/ossec/etc/authd.pass
+        owner: wazuh
+        group: wazuh
+        mode: '0640'
+      no_log: true
+      notify: restart wazuh-manager
+
+  handlers:
+    - name: restart keepalived
+      service: { name: keepalived, state: restarted }
+
+    - name: restart wazuh-manager
+      service: { name: wazuh-manager, state: restarted }
