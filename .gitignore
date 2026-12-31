@@ -1,0 +1,54 @@
+# ============================================================================
+# Enterprise SOC Build Program — Root .gitignore
+# ============================================================================
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+.pytest_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# Node.js / Next.js (soc-web-dashboard)
+node_modules/
+.next/
+out/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+.tsbuildinfo
+next-env.d.ts
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+*.p12
+
+# Docker & Runtime Data
+docker/data/
+*.log
+*.pid
+
+# Generated Reports & Temporary Files
+*.pdf.tmp
+*.tmp
+*.bak
+
+# IDE & OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
